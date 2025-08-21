@@ -1,0 +1,5298 @@
+; ============================================
+; AHK_VERSION: v1.1  ; Strict v1 syntax required (no v2 constructs)
+; RULES:
+; - Use command syntax with commas (e.g., "MsgBox, 64, Title, Text").
+; - Percent-escape variables in commands (e.g., "MsgBox, % var").
+; - Absolutely No: GuiCreate(), MsgBox "text", => lambdas, Switch, HotIf, Try {...} without commas in commands.
+; - Prefer legacy command forms where available (Gui, Add, ..., StringSplit, etc.).
+; SENTINELS (v1-only style on purpose):
+StringSplit, parts, A_ScriptFullPath, `\
+;Gui, Add, Text, w300, Hello from v1
+;includes Splicer.ahk
+; ============================================
+;Wrapper/User Abstraction for higgs-audio TTS python pipeline
+#NoEnv
+#SingleInstance Force
+SetBatchLines, -1
+SendMode, Input
+SetWorkingDir, %A_ScriptDir%
+HiggsDir := ""
+venvDir := ""
+pyExe  := ""
+pywExe := ""
+iniFile := A_ScriptDir "\audi_config.ini"
+CoordMode, ToolTip, Screen
+global AppendedLastFile
+global hAdvArgsDD := 0
+global gAdvTipShown := false
+global gAdvTipLastText := ""
+global gAdvTipHideMs := 5000
+global gHwndAdvList := 0
+global gAdvLastHoverIndex := -1
+global gAdvHoverTimerOn := false
+global gLogOutPath := ""
+global gLogErrPath := ""
+global gTailOutPos := 0
+global gTailErrPos := 0
+global gProcess := ""
+global gUndoStack := []
+global gLog  := ""
+global gLastWavPath
+global gLastAppendedPath := ""
+global gLastGenPath := ""
+global gPrevLastGenPath := ""
+global gLastTranscriptText := ""
+global gIsPlaying := false
+global gIsGenerating := false
+global gConsoleHideTimerMs := 2000
+global gMinimizeTries := 0
+global gMinimizeMaxTries := 300
+global gPreLaunchWnds := {}
+global gExecPid := 0
+global ScenePromptInput
+global gStreamMode := 0
+global gStreamQueue := []
+global gStreamAutoPlay := false
+global gStreamPlaying := false
+global gStreamPumpOn := false
+global gStreamAlias := "higgs_stream"
+global gStreamStoppedByUser := false
+global gRefAlias := "higgsaudio_ref_preview"
+global gRefIsPlaying := false
+global gRefCurPath := ""
+def_Master := "Master.wav"
+global gSeqPrevBase := ""
+global gSeqPrevDir  := ""
+global gSeqPrevHadDigits := false
+global gMasterPath := ""
+global gVoiceWavPaths := []
+global gVoiceWavMap := {}
+global gVoiceWavListText := ""
+global gAddVoiceRoot := ""
+global gProfiles := {}
+global gProfileNames := []
+global gLogHwnd := 0
+global gProfMap := {}
+global gSelectedPersonality := ""
+global masterPlayer := ""
+global hSeekMini := 0
+global draggingMini := false
+global wasPlayingMini := false
+global lastSeekMini := 0
+global progSetMini := false
+global masterLoadedPath := ""
+global playStartTick := 0
+global miniIsPlaying := false
+global miniHoldPosMs := -1
+global clipPlayer := ""
+global hSeekClip := 0
+global draggingClip := false
+global wasPlayingClip := false
+global lastSeekClip := 0
+global progSetClip := false
+global clipLoadedPath := ""
+global gSplicerContext := ""
+global gSplicerContextPath := ""
+
+global clipIsPlaying := false
+global clipHoldPosMs := -1
+global gClipLastPosStr := ""
+global gClipLastDurStr := ""
+global refPlayer := ""
+global hSeekRef := 0
+global draggingRef := false
+global wasPlayingRef := false
+global lastSeekRef := 0
+global progSetRef := false
+global refLoadedPath := ""
+global refIsPlaying := false
+global refHoldPosMs := -1
+global gRefLastPosStr := ""
+global gRefLastDurStr := ""
+global gMiniLastPosStr := ""
+global gMiniLastDurStr := ""
+global gUndoReady := 0
+global gUndoMasterPath := ""
+global gUndoMasterBackupPath := ""
+global gUndoClipPath := ""
+global gUndoClipBackupPath := ""
+global gUndoClipWasDeleted := 0
+global gTranscriptSingleMap := {}
+global gTranscriptMultiMap  := {}
+global gSelectedTranscriptSingle := ""
+global gSelectedTranscripts := []
+global gTranscriptMultiListText := ""
+global gSeedUser := ""
+global WM_HSCROLL        := 0x114
+global TB_THUMBTRACK     := 5
+global TB_THUMBPOSITION  := 4
+global TB_ENDTRACK       := 8
+global TBM_GETPOS        := 0x0400
+global TBM_SETPOS        := 0x0405
+global TBM_SETRANGE      := 0x0406
+global TBM_SETRANGEMIN   := 0x0407
+global TBM_SETPAGESIZE   := 0x0415
+global TBM_SETTICFREQ    := 0x0414
+def_Text := "Test audio for example."
+def_Output := "Test1"
+def_MinimizeConsole := 1
+def_ShowVerbose := 0
+def_StreamMode := 0
+def_VoiceWavList := ""
+def_LastProfile := ""
+def_DeleteAfterAppend := 0
+def_DeleteOnNewGen := 0
+def_ScenePrompt :=
+def_ScenePromptInput := ""
+def_Seed :=
+def_RefAudioInSys := 0
+def_ProfSel := ""
+def_TSingleLast := ""
+def_TMultiSel := ""
+def_ExtraArgs := ""
+def_SilencePadMs := 500
+def_VoiceRoot := ""
+def_CleanUndoGarbage := 0
+IniRead, ini_Text,        %iniFile%, GUI, TextInput,            %def_Text%
+IniRead, ini_Output,      %iniFile%, GUI, OutputInput,          %def_Output%
+IniRead, ini_Minimize,    %iniFile%, GUI, MinimizeConsole,      %def_MinimizeConsole%
+IniRead, ini_ShowVerbose, %iniFile%, GUI, ShowVerbose,          %def_ShowVerbose%
+IniRead, ini_StreamMode,  %iniFile%, GUI, StreamMode,           %def_StreamMode%
+IniRead, ini_Master,      %iniFile%, GUI, MasterPath,           %def_Master%
+IniRead, ini_VoiceWavs, %iniFile%, GUI, VoiceWavList,       %def_VoiceWavList%
+IniRead, ini_LastProfile, %iniFile%, GUI, LastProfile,          %def_LastProfile%
+IniRead, ini_DeleteAfterAppend, %iniFile%, GUI, DeleteAfterAppend, %def_DeleteAfterAppend%
+IniRead, ini_DeleteOnNewGen, %iniFile%, GUI, DeleteOnNewGen, %def_DeleteOnNewGen%
+IniRead, ini_Seed, %iniFile%, GUI, Seed,            %def_Seed%
+IniRead, ini_RefInSys,    %iniFile%, GUI, RefAudioInSystem,     %def_RefAudioInSys%
+IniRead, ini_TSingle,     %iniFile%, GUI, TranscriptSingle,     %def_TSingleLast%
+IniRead, ini_TMulti,      %iniFile%, GUI, TranscriptMulti,      %def_TMultiSel%
+IniRead, ini_ExtraArgs,   %iniFile%, GUI, ExtraArgsEdit,        %def_ExtraArgs%
+IniRead, ini_ScenePromptInput, %iniFile%, GUI, ScenePromptInput, %def_ScenePromptInput%
+IniRead, ini_VoiceRoot,   %iniFile%, GUI, VoiceRoot, %def_VoiceRoot%
+IniRead, ini_AddVoiceRoot, %iniFile%, GUI, AddVoiceRoot
+IniRead, ini_ProfSel, %iniFile%, GUI, ProfSel, %def_ProfSel%
+IniRead, ini_SilencePadMs, %iniFile%, GUI, SilencePadMs, %def_SilencePadMs%
+IniRead, ini_CleanUndoGarbage, %iniFile%, GUI, CleanUndoGarbage, %def_CleanUndoGarbage%
+IniRead, ini_gLastWavPath, %iniFile%, GUI, gLastWavPath
+IniRead, ini_LastAppended, %iniFile%, GUI, LastAppendedPath
+IniRead, ini_VoiceWavSel, %iniFile%, GUI, VoiceWavSel
+IniRead, ini_UndoReady, %iniFile%, GUI, UndoReady, 0
+IniRead, ini_UndoMasterPath, %iniFile%, GUI, UndoMasterPath
+IniRead, ini_UndoMasterBackup, %iniFile%, GUI, UndoMasterBackup
+IniRead, ini_UndoClipPath, %iniFile%, GUI, UndoClipPath
+IniRead, ini_UndoClipBackup, %iniFile%, GUI, UndoClipBackup
+IniRead, ini_UndoClipWasDel, %iniFile%, GUI, UndoClipWasDeleted, 0
+IniRead, ini_LastMasterDir, %iniFile%, GUI, LastMasterDir
+IniFixErr(ByRef v, def) {
+    if (v = "ERROR")
+        v := def
+}
+IniFixErr(ini_UndoClipBackup, "")
+IniFixErr(ini_CleanUndoGarbage, 0)
+IniFixErr(ini_LastMasterDir, "")
+IniFixErr(ini_ProfSel, "")
+IniFixErr(ini_Seed, "")
+IniFixErr(ini_TMulti, "")
+IniFixErr(ini_TSingle, "")
+IniFixErr(ini_VoiceRoot, "")
+IniFixErr(ini_AddVoiceRoot, "")
+IniFixErr(ini_ScenePromptInput, "")
+IniFixErr(ini_ExtraArgs, "")
+IniFixErr(ini_gLastWavPath, "")
+IniFixErr(ini_LastAppended, "")
+IniFixErr(ini_VoiceWavSel, "")
+IniFixErr(ini_UndoMasterPath, "")
+IniFixErr(ini_UndoMasterBackup, "")
+IniFixErr(ini_UndoClipPath, "")
+IniFixErr(ini_UndoClipBackup, "")
+
+gLastWavPath := ini_gLastWavPath
+gLastAppendedPath := ini_LastAppended
+
+gUndoReady := ini_UndoReady + 0
+gUndoMasterPath := ini_UndoMasterPath
+gUndoMasterBackupPath := ini_UndoMasterBackup
+gUndoClipPath := ini_UndoClipPath
+gUndoClipBackupPath := ini_UndoClipBackup
+gUndoClipWasDeleted := ini_UndoClipWasDel + 0
+gSelectedPersonality :=
+if (ini_ProfSel != "")
+    gSelectedPersonality := Trim(ini_ProfSel, " `t`r`n")
+if (ini_TSingle != "")
+    gSelectedTranscriptSingle := ini_TSingle
+gSelectedTranscripts := []
+if (ini_TMulti != "") {
+    for _, p in StrSplit(ini_TMulti, "|") {
+        p := Trim(p, " `t`r`n")
+        if (p != "") {
+            gSelectedTranscripts.Push(p)
+            break
+        }
+    }
+}
+
+EnsurePathsConfigured() {
+    global iniFile, HiggsDir, venvDir, pyExe, pywExe, LastGenPath
+    IniRead, ini_HiggsDir, %iniFile%, Paths, HiggsDir,
+    IniRead, ini_VenvDir,  %iniFile%, Paths, VenvDir,
+    IniRead, ini_LastGenPath, %iniFile%, GUI, LastGenPath,
+    HiggsDir := ini_HiggsDir
+    LastGenPath := ini_LastGenPath
+    if (LastGenPath = "" || LastGenPath = "ERROR") {
+        LastGenPath := HiggsDir
+        IniWrite, %LastGenPath%, %iniFile%, GUI, LastGenPath
+    }
+    venvDir  := ini_VenvDir
+    if (HiggsDir = "" || !InStr(FileExist(HiggsDir), "D")) {
+        FileSelectFolder, chosenH, , 3, Select your Higgs Audio root folder
+        if (ErrorLevel || chosenH = "") {
+            MsgBox, 16, Error, Higgs folder is required.
+            ExitApp
+        }
+        HiggsDir := chosenH
+        IniWrite, %HiggsDir%, %iniFile%, Paths, HiggsDir
+    }
+    defaultPy := HiggsDir "\.venv\Scripts\python.exe"
+    if (venvDir = "" || !InStr(FileExist(venvDir), "D") || !FileExist(venvDir "\python.exe")) {
+        if (FileExist(defaultPy)) {
+            SplitPath, defaultPy, , ddir
+            venvDir := ddir
+        } else {
+            FileSelectFile, pickedPy, , , Select python.exe in your venv Scripts folder, Executable (python.exe)
+            if (ErrorLevel || pickedPy = "") {
+                MsgBox, 16, Error, venv python.exe is required.
+                ExitApp
+            }
+            SplitPath, pickedPy, , sdir
+            venvDir := sdir
+        }
+        IniWrite, %venvDir%, %iniFile%, Paths, VenvDir
+    }
+    pyExe  := venvDir "\python.exe"
+    pywExe := venvDir "\pythonw.exe"
+}
+if (gSelectedTranscriptSingle != "")
+    gSelectedTranscripts := []
+InitLogGui() {
+    global gLogHwnd, MyGuiHwnd, LogOutput
+    WinGetPos, mX, mY, mW, mH, ahk_id %MyGuiHwnd%
+    mainLeft   := mX
+    mainTop    := mY
+    mainRight  := mX + mW
+    mainBottom := mY + mH
+    cx := mX + (mW // 2)
+    cy := mY + (mH // 2)
+    SysGet, MonitorCount, MonitorCount
+    mainMon := 0
+    mainMonL := 0, mainMonT := 0, mainMonR := 0, mainMonB := 0
+    Loop, %MonitorCount% {
+        idx := A_Index
+        SysGet, Mon, MonitorWorkArea, %idx%
+        curL := MonLeft,  curT := MonTop,  curR := MonRight,  curB := MonBottom
+        if (cx >= curL && cx < curR && cy >= curT && cy < curB) {
+            mainMon := idx
+            mainMonL := curL, mainMonT := curT, mainMonR := curR, mainMonB := curB
+            break
+        }
+    }
+    if (!mainMon) {
+        SysGet, Mon, MonitorWorkArea, 1
+        mainMon := 1
+        mainMonL := MonLeft, mainMonT := MonTop, mainMonR := MonRight, mainMonB := MonBottom
+    }
+    rightMon := 0
+    rightL := 0, rightT := 0, rightR := 0, rightB := 0
+    bestDiff := 0x7FFFFFFF
+    Loop, %MonitorCount% {
+        idx := A_Index
+        SysGet, Mon, MonitorWorkArea, %idx%
+        curL := MonLeft,  curT := MonTop,  curR := MonRight,  curB := MonBottom
+        if (curL >= (mainRight - 1)) {
+            if (curT < mainBottom && curB > mainTop) {
+                diff := curL - mainRight
+                if (diff >= 0 && diff < bestDiff) {
+                    bestDiff := diff
+                    rightMon := idx
+                    rightL := curL, rightT := curT, rightR := curR, rightB := curB
+                }
+            }
+        }
+    }
+    if (!rightMon) {
+        rightMon := mainMon
+        rightL := mainMonL, rightT := mainMonT, rightR := mainMonR, rightB := mainMonB
+    }
+    logW := 520
+    logH := 500
+    gap := 50
+    xRight := rightL + gap
+    if (mainTop >= rightT && mainTop < rightB)
+        yTop := mainTop
+    else
+        yTop := rightT
+    if (xRight + logW > rightR) {
+        logW := rightR - xRight - 8
+    }
+    if (logW < 360)
+        logW := 360
+    if (yTop + logH > rightB) {
+        logH := rightB - yTop - 8
+    }
+    if (logH < 150)
+        logH := 150
+    Gui, 2:+Owner%MyGuiHwnd% -MinimizeBox -MaximizeBox +Resize
+    Gui, 2:Font, s10, Consolas
+    Gui, 2:Margin, 8, 8
+    Gui, 2:Add, Edit, xm ym w%logW% r30 vLogOutput ReadOnly -Wrap +VScroll +HScroll
+    Gui, 2:Default
+    GuiControlGet, gLogHwnd, Hwnd, LogOutput
+    Gui, 1:Default
+    Gui, 2:Show, x%xRight% y%yTop% w%logW% h%logH% NA, Audiobook XT Log
+}
+marginX := 10
+marginY := 10
+totalW  := 980
+editTTS := 900
+contentW := totalW - (2*marginX)
+contentTTS := editTTS - (2*marginX)
+labelW  := 90
+gap     := 8
+btnW    := 96
+cbadj := -23
+gapadj := -19
+textadj := -27
+editW_withBtn := contentW - labelW - gap - btnW - gap
+editTTSfull := contentTTS - labelW - gap - btnW - gap
+editW_full := contentW - labelW - gap
+Gui, Font, s10, Segoe UI
+Gui, Margin, %marginX%, %marginY%
+Gui, Add, Text, xm w%labelW% h20, Text to Speech:
+Gui, Add, Edit, x+%gap% w%editTTSfull% r3 vTextInput, %ini_Text%
+Gui, Add, Button, x+%gap% w100 h63 gGenerateWav  vBtnGen, Generate Clip
+Gui, Add, Button, x+%gap%  w70  h63 gCancelGen    vBtnCancel Disabled, Cancel
+Gui, Add, Text, xm w%labelW% h20, Controls:
+Gui, Add, Button, x+%gap% w95  h24 gAddVoice vBtnAddVoice Disabled, Add Voice
+Gui, Add, Button, x+%gap% w70  h24 gPlayClip  vBtnPlayClip  Disabled, Play
+Gui, Add, Button, x+%gap% w70  h24 gUploadClip vBtnUploadClip, Upload
+Gui, Add, Button, x+%gap% w100 h24 gSplicerOpen_Clip, Edit Gen/Upl
+;;; dev note - Disabled for now ;;;-Gui, Add, Button, x+%gap% w70  h24 gStopPlay  vBtnStopPlay  Disabled, Stop
+Gui, Add, Text, x+%gap%  w45  h18 vLblPosClip, 00:00
+Gui, Add, Slider, x+%gap%  w130     vSeekClip Range0-1000 ToolTip
+Gui, Add, Text,   x+%gap%  w45  h18 vLblDurClip Right, 00:00
+largergap := gap+10
+Gui, Add, Checkbox, x+%largergap% w115 y+%cbadj% vDeleteOnNewGen, Delete Unused Clip on Gen
+Gui, Add, Text, x+%gap% w%labelW% y+%textadj% h20, Clip Name:
+Gui, Add, Edit, x+%gapadj% w80 vOutputInput gOnOutputEditChange, %ini_Output%
+Gui, Add, Text, xm w%labelW% h20, Scene prompt:
+Gui, Add, Edit, x+%gap% w430 vScenePromptInput, %ini_ScenePromptInput%
+Gui, Add, Text, x+%gap% w34 h20, Seed:
+Gui, Add, Edit, x+%gap% +  w90 vSeedInput, %ini_Seed%
+Gui, Add, Text, xm w%labelW% h20, Voice From:
+Gui, Add, DropDownList, x+%gap% w240 vVoiceWavDD gOnVoiceWavChoose
+Gui, Add, Button, x+%gap% w70 h22 gRefPlayToggle vBtnRefPlay Disabled, Play
+Gui, Add, Text, x+%gap%  w45  h18 vLblPosRef, 00:00
+Gui, Add, Slider, x+%gap%  w130     vSeekRef Range0-1000 ToolTip
+Gui, Add, Text,   x+%gap%  w45  h18 vLblDurRef Right, 00:00
+Gui, Add, Button, x+%gap% w%btnW% w80 h22 gDeleteVoice, Delete
+Gui, Add, Button, x+%gap% w100 h22 gSplicerOpen_Voice, Edit Voice
+Gui, Add, Button, x+%gap% w%btnW% w100 h22 gBrowseVoiceWavs, Choose Dir
+Gui, Add, Text, xm w%labelW% h20, Profile:
+Gui, Add, ComboBox, x+%gap% w240 vProfileDD gOnProfileChoose
+Gui, Add, Button, x+%gap% w100 h22 gProfileSaveAs, Save as...
+Gui, Add, Button, x+%gap% w80  h22 gProfileDelete, Delete
+Gui, Add, Text, xm w%labelW% h20, Personality:
+Gui, Add, DropDownList, x+%gap% w240 vProfDD gOnPersonalityChoose
+Gui, Add, Button, x+%gap% w100 h22 gProfCreate, Create...
+Gui, Add, Button, x+%gap% w80  h22 gProfRemove, Delete
+Gui, Add, Button, x+%gap% w%btnW% h22 gProfClear, Clear
+GuiControlGet, gLogHwnd, Hwnd, LogOutput
+OnMessage(0x0115, "OnAnyVScroll")
+OnMessage(0x020A, "OnAnyMouseWheel")
+OnMessage(0x0100, "OnAnyKeyLog")
+OnMessage(0x0201, "OnAnyMouseLog")
+GuiControlGet, hAdvArgsDD, Hwnd, AdvArgsDD
+OnMessage(0x0200, "OnMainMouseMove")
+OnMessage(0x0111, "OnWmCommand")
+GuiControlGet, hAdvArgsDD, Hwnd, AdvArgsDD
+Gui, Add, Text, xm w%labelW% h20, Text from File:
+Gui, Add, DropDownList, x+%gap% w240 vTranscriptSingleDD gOnTranscriptSingleChoose
+Gui, Add, Text, x+%gap% +w100+%labelW% h20, Text from Multi:
+Gui, Add, DropDownList, x+%gap% w240 vTranscriptMultiDD gOnTranscriptMultiChoose
+Gui, Add, Button, x+%gap% w70 h22 gTranscriptMultiClear, Clear
+Gui, Add, Text, xm w%labelW% h20, Selected Prompt:
+Gui, Add, Edit, x+%gap% w%editW_full% vTranscriptMultiList ReadOnly -Wrap +VScroll
+Gui, Add, Text, xm w%labelW% h20, Adv Cmds:
+Gui, Add, DropDownList, x+%gap% w240 vAdvArgsDD gOnAdvArgChoose, (select arg…)
+Gui, Add, Button, x+%gap% w80 h22 gAdvArgAdd, Add
+Gui, Add, Edit, x+%gap% w520 vExtraArgsEdit, %ini_ExtraArgs%
+Adjgap := gap - 5
+Adjgap2 := gap - 20
+adjust := -23
+adjust2 := -21
+revertadjust := -22
+Gui, Add, Button, xm  w120 h26 gSaveSettingsBtn, Save settings
+Gui, Add, Button, x+%gap%  w160 h26 gOpenFolder, Open output folder
+Gui, Add, Text, xm w%labelW% h20, Master file:
+Gui, Add, Edit, x+%gap% w%editW_withBtn% vMasterPath, %ini_Master%
+Gui, Add, Button, x+%gap% w%btnW% h22 gBrowseMaster, Browse
+Gui, Add, Button, x+%gap% w110 h22 gSplicerOpen, Edit Master
+Gui, Add, Button, xm       w135 h26 gPrependtoMasterStart vBtnPrependMaster, Append Clip -> Start
+Gui, Add, Button, x+%gap%  w130 h26 gAppendtoMasterEnd    vBtnAppendMaster,  Append Clip -> End
+Gui, Add, Button, x+%gap%  w70  h26 gUndoAppend           vBtnUndoAppend Disabled, Undo
+If (gLastWavPath == "") or (gLastWavPath == "ERROR")
+    {
+    GuiControl, Disable, BtnAppendMaster
+    GuiControl, Disable, BtnPrependMaster
+    }
+    else
+    {
+    GuiControl, Enable, BtnAppendMaster
+    GuiControl, Enable, BtnPrependMaster
+    }
+Gui, Add, Text,   x+%gap%  w90  h20 y+%adjust%, Silence pad:
+Gui, Add, Edit,   x+%adjgap2%  w40 y+%adjust% y+%adjust2% vSilencePadMs, %ini_SilencePadMs%
+Gui, Add, Text,   x+%adjgap%  w25  h20, ms
+Gui, Add, Checkbox, x+%gap% w200 h20 vDeleteAfterAppend, Auto-delete after append
+GuiControl,, DeleteAfterAppend, %ini_DeleteAfterAppend%
+Gui, Add, Text,   xm       w45  h18 vLblPosMini, 00:00
+Gui, Add, Slider, x+%gap%  w330     vSeekMini Range0-1000 ToolTip
+Gui, Add, Text,   x+%gap%  w45  h18 vLblDurMini Right, 00:00
+Gui, Add, Button, x+%gap%  w80  h24 vBtnPlayMini gBtnPlayMini, Play
+Gui, Add, Button, x+%gap%  w70  h24 gBtnStopMini, Stop
+Gui, Add, Button, x+%gap%  w90  h24 gOptionsOpen, Options
+GuiControlGet, hSeekMini, Hwnd, SeekMini
+GuiControlGet, hSeekClip, Hwnd, SeekClip
+GuiControlGet, hSeekRef,  Hwnd, SeekRef
+OnMessage(WM_HSCROLL, "OnScrollMini")
+global gLogPinToBottom := true
+MinimizeConsole := ini_Minimize + 0
+ShowVerbose     := ini_ShowVerbose + 0
+StreamMode      := ini_StreamMode + 0
+DeleteAfterAppend := ini_DeleteAfterAppend + 0
+DeleteOnNewGen := ini_DeleteOnNewGen + 0
+CleanUndoGarbage := ini_CleanUndoGarbage + 0
+RefAudioInSystem := ini_RefInSys + 0
+GuiControl,, MasterPath, %ini_Master%
+GuiControl,, DeleteOnNewGen, %ini_DeleteOnNewGen%
+MasterPath := ini_Master
+masterPlayer := new MCI_Silent("higgsaudio_master_ui")
+SetTimer, MasterTick, 33
+SetTimer, __MiniThumbPaintKick, -1
+clipPlayer := new MCI_Silent("higgsaudio_clip_ui")
+SetTimer, ClipTick, 33
+SetTimer, __ClipThumbPaintKick, -1
+refPlayer := new MCI_Silent("higgsaudio_ref_ui")
+SetTimer, RefTick, 33
+SetTimer, __RefThumbPaintKick, -1
+Gui, +HwndMyGuiHwnd
+Gui, Show, h550, Audiobook XT
+GuiControlGet, hAdvArgsDD, Hwnd, AdvArgsDD
+InitLogGui()
+class MCI_Silent {
+    __New(alias := "audio") {
+        this.alias := alias
+        this.opened := false
+        this.lenMs := 0
+        this.errLast := ""
+    }
+    Open(path, forceType := "") {
+        this.Close()
+        if !FileExist(path) {
+            this.errLast := "File not found: " . path
+            return false
+        }
+        ext := this._Lower(this._Ext(path))
+        dev := forceType
+        if (dev = "") {
+            if (ext = "wav")
+                dev := "waveaudio"
+            else if (ext = "mp3")
+                dev := "mpegvideo"
+            else
+                dev := ""
+        }
+        quoted := this._Quote(path)
+        cmds := []
+        if (dev = "waveaudio") {
+            cmds.Push("open " . quoted . " type waveaudio alias " . this.alias)
+            cmds.Push("open " . quoted . " alias " . this.alias)
+        } else if (dev = "mpegvideo") {
+            cmds.Push("open " . quoted . " type mpegvideo alias " . this.alias . " shareable")
+            cmds.Push("open " . quoted . " type mpegvideo alias " . this.alias)
+            cmds.Push("open " . quoted . " alias " . this.alias . " shareable")
+            cmds.Push("open " . quoted . " alias " . this.alias)
+        } else {
+            cmds.Push("open " . quoted . " alias " . this.alias)
+            cmds.Push("open " . quoted . " alias " . this.alias . " shareable")
+            cmds.Push("open " . quoted . " type mpegvideo alias " . this.alias)
+            cmds.Push("open " . quoted . " type mpegvideo alias " . this.alias . " shareable")
+            cmds.Push("open " . quoted . " type waveaudio alias " . this.alias)
+        }
+        ok := false
+        for i, cmd in cmds {
+            if (this._Send(cmd)) {
+                ok := true
+                break
+            }
+        }
+        if (!ok)
+            return false
+        if !this._Send("set " . this.alias . " time format milliseconds")
+            return false
+        len := this._Send("status " . this.alias . " length", true)
+        if (len = false || len = "") {
+            this.errLast := "Could not retrieve length"
+            return false
+        }
+        this.lenMs := len + 0
+        this.opened := true
+        return true
+    }
+    Play(fromMs := "", toMs := "", repeat := false) {
+        if !this.opened {
+            this.errLast := "No media open"
+            return false
+        }
+        parts := []
+        parts.Push("play " . this.alias)
+        if (fromMs != "")
+            parts.Push("from " . Floor(fromMs))
+        if (toMs != "")
+            parts.Push("to " . Floor(toMs))
+        if (repeat)
+            parts.Push("repeat")
+        cmd := this._Join(parts, " ")
+        return this._Send(cmd)
+    }
+    Pause() {
+        if !this.opened {
+            this.errLast := "No media open"
+            return false
+        }
+        return this._Send("pause " . this.alias)
+    }
+    Resume() {
+        if !this.opened {
+            this.errLast := "No media open"
+            return false
+        }
+        return this._Send("resume " . this.alias)
+    }
+    Stop() {
+        if !this.opened
+            return true
+        return this._Send("stop " . this.alias)
+    }
+    Seek(ms, quiet := false) {
+        if !this.opened {
+            this.errLast := "No media open"
+            return false
+        }
+        ms := Floor(ms)
+        if (ms < 0) ms := 0
+        if (this.lenMs && ms > this.lenMs)
+            ms := this.lenMs
+        return this._Send("seek " . this.alias . " to " . ms, quiet)
+    }
+        GetPos() {
+        if !this.opened
+            return 0
+        p := this._Send("status " . this.alias . " position", true)
+        if (p = false || p = "") {
+            p := MCI_Send("status " . this.alias . " position")
+        }
+        return (p = false || p = "") ? 0 : (p + 0)
+    }
+    GetLen() {
+        return this.lenMs
+    }
+    Mode() {
+        if !this.opened
+            return "closed"
+        m := this._Send("status " . this.alias . " mode", true)
+        if (m = false || m = "") {
+            m := MCI_Send("status " . this.alias . " mode")
+        }
+        return (m = false || m = "") ? "unknown" : m
+    }
+    SetVolume(level01 := 1.0) {
+        if (level01 < 0) level01 := 0
+        if (level01 > 1) level01 := 1
+        lvl := Floor(level01 * 1000)
+        ok := this._Send("setaudio " . this.alias . " volume to " . lvl)
+        if (ok) return true
+        level := Floor(level01 * 0xFFFF)
+        vol := (level & 0xFFFF) | ((level & 0xFFFF) << 16)
+        r := DllCall("winmm\waveOutSetVolume", "Ptr", -1, "UInt", vol)
+        return (r = 0)
+    }
+    Close() {
+        if !this.opened
+            return
+        this._Send("stop " . this.alias, true)
+        VarSetCapacity(out, 2, 0)
+        DllCall("winmm\mciSendStringW", "WStr", "close " . this.alias, "Str", out, "UInt", 0, "Ptr", 0)
+        this.opened := false
+        this.lenMs := 0
+        this.errLast := ""
+    }
+    LastError() {
+        return this.errLast
+    }
+    _Send(cmd, quiet := false) {
+        VarSetCapacity(out, 2048, 0)
+        r := DllCall("winmm\mciSendStringW"
+            , "WStr", cmd
+            , "Str",  out
+            , "UInt", 1024
+            , "Ptr",  0)
+        if (r) {
+            VarSetCapacity(msg, 1024, 0)
+            DllCall("winmm\mciGetErrorStringW", "UInt", r, "Str", msg, "UInt", 512)
+            this.errLast := msg
+            return false
+        }
+        this.errLast := ""
+        if (StrLen(out))
+            return out
+        return true
+    }
+    _Quote(s) {
+        return """" . s . """"
+    }
+    _Ext(p) {
+        SplitPath, p,,, ext
+        return ext
+    }
+    _Lower(s) {
+        StringLower, s, s
+        return s
+    }
+    _Join(arr, sep) {
+        out := ""
+        for i, v in arr
+            out .= (i=1 ? "" : sep) . v
+        return out
+    }
+}
+
+EnsurePathsConfigured()
+defaultMasterDir := HiggsDir "\examples\master"
+if !InStr(FileExist(defaultMasterDir), "D")
+    FileCreateDir, %defaultMasterDir%
+IniRead, _lastMD, %iniFile%, GUI, LastMasterDir
+if (_lastMD = "" || _lastMD = "ERROR") {
+    IniWrite, %defaultMasterDir%, %iniFile%, GUI, LastMasterDir
+    _lastMD := defaultMasterDir
+}
+if (ini_Master = "" || ini_Master = "Master.wav" || ini_Master = "ERROR") {
+    defaultMasterPath := defaultMasterDir "\Master.wav"
+    IniWrite, %defaultMasterPath%, %iniFile%, GUI, MasterPath
+    GuiControl,, MasterPath, %defaultMasterPath%
+    MasterPath := defaultMasterPath
+}
+if (ini_VoiceRoot != "")
+    gSpeakerRoot := ini_VoiceRoot
+else
+    gSpeakerRoot := HiggsDir "\examples\voice_prompts"
+if (ini_AddVoiceRoot != "")
+    gAddVoiceRoot := ini_AddVoiceRoot
+else
+    gAddVoiceRoot := HiggsDir "\examples\voice_prompts"
+BuildVoiceWavOptions()
+if (ini_VoiceWavSel != "")
+    GuiControl, ChooseString, VoiceWavDD, %ini_VoiceWavSel%
+UpdateRefPlayButton()
+UpdateVoiceWavDisplay()
+LoadProfilesFromIni()
+RefreshProfileDD()
+BuildProfileOptions()
+BuildTranscriptOptions()
+UpdateTranscriptDisplays()
+BuildAdvancedArgsOptions()
+UndoStack_Load()
+UndoStack_TopToGlobals()
+UpdateUndoButton()
+if (MasterPath != "")
+    MasterPlayer_Load(MasterPath)
+if (gLastWavPath != "" && gLastWavPath != "ERROR" && FileExist(gLastWavPath))
+    ClipPlayer_Load(gLastWavPath)
+
+EnsureIniExists() {
+    global iniFile
+    if !FileExist(iniFile) {
+        IniWrite, 1, %iniFile%, GUI, __init
+    }
+}
+UpdateClipControlsEnabled()
+UpdateUndoButton()
+Return
+;;;Currently not using.
+BrowseOut:
+    global LastGenPath, iniFile
+    startDir := LastGenPath
+    if (startDir = "" || startDir = "ERROR")
+        startDir := A_ScriptDir
+    FileSelectFile, chosen, S16, %startDir%, Save WAV as..., WAV (*.wav)
+    if (chosen != "")
+    {
+        chosen := EnsureWavExt(chosen)
+        SplitPath, chosen, fname, fdir, fext, fname_no_ext
+        LastGenPath := fdir
+        IniWrite, %LastGenPath%, %iniFile%, GUI, LastGenPath
+        GuiControl,, OutputInput, % fname_no_ext
+    }
+Return
+AddArg(labelShown, flagText, detailText) {
+    global gAdvArgsMap, gAdvArgDetails, gAdvArgLabels
+    if (!IsObject(gAdvArgsMap))
+        gAdvArgsMap := {}
+    if (!IsObject(gAdvArgDetails))
+        gAdvArgDetails := {}
+    if (!IsObject(gAdvArgLabels))
+        gAdvArgLabels := []
+    gAdvArgsMap[labelShown] := flagText
+    gAdvArgDetails[labelShown] := detailText
+    gAdvArgLabels.Push(labelShown)
+}
+BuildAdvancedArgsOptions() {
+    global gAdvArgsMap, gAdvArgDetails, gAdvArgLabels
+    gAdvArgsMap := {}
+    gAdvArgDetails := {}
+    gAdvArgLabels := []
+    desc =
+    (
+Output wav file path
+    )
+    AddArg("--model_path: Output wav file path", "--model_path ", desc)
+    desc =
+    (
+Path to a custom audio tokenizer. If not set, Higgs Audio uses the default tokenizer.
+    )
+    AddArg("--audio_tokenizer: Audio tokenizer path", "--audio_tokenizer ", desc)
+    desc =
+    (
+Upper bound on how many new audio tokens the model can generate.
+    )
+    AddArg("--max_new_tokens: Limit new tokens", "--max_new_tokens ", desc)
+    desc =
+    (
+Sampling temperature. Lower = more deterministic; higher = more variety.
+    )
+    AddArg("--temperature: Modulate next-token probabilities", "--temperature ", desc)
+    desc =
+    (
+Top-k filtering limits sampling to the K most probable candidates at each step.
+    )
+    AddArg("--top_k: Top-k filtering", "--top_k ", desc)
+    desc =
+    (
+Nucleus sampling: keep tokens whose cumulative probability >= p.
+    )
+    AddArg("--top_p: Nucleus sampling", "--top_p ", desc)
+    desc =
+    (
+RAS window length; >0 enables RAS, <=0 disables.
+    )
+    AddArg("--ras_win_len: RAS window length", "--ras_win_len ", desc)
+    desc =
+    (
+Max times to repeat the RAS window; only used when RAS is enabled.
+    )
+    AddArg("--ras_win_max_num_repeat: RAS max repeats", "--ras_win_max_num_repeat ", desc)
+    desc =
+    (
+Chunking strategy: None | speaker | word.
+    )
+    AddArg("--chunk_method: Chunk prompt", "--chunk_method ", desc)
+    desc =
+    (
+Max words per chunk when using --chunk_method word.
+    )
+    AddArg("--chunk_max_word_num: Max words per 'word' chunk", "--chunk_max_word_num ", desc)
+    desc =
+    (
+Max speaker turns per chunk when using --chunk_method speaker.
+    )
+    AddArg("--chunk_max_num_turns: Max turns per 'speaker' chunk", "--chunk_max_num_turns ", desc)
+    desc =
+    (
+Number of generated chunks to keep buffered while iterating.
+    )
+    AddArg("--generation_chunk_buffer_size: Chunk buffer size", "--generation_chunk_buffer_size ", desc)
+    desc =
+    (
+GPU index to run on (0, 1, 2, ...).
+    )
+    AddArg("--device_id: GPU index", "--device_id ", desc)
+    desc =
+    (
+Static KV cache for faster generation (GPU only). 1=enable, 0=disable.
+    )
+    AddArg("--use_static_kv_cache: Static KV cache", "--use_static_kv_cache ", desc)
+    desc =
+    (
+Select compute device: auto cuda none.
+    )
+    AddArg("--device: Device", "--device ", desc)
+    dd := "(select arg...)"
+    for _, lbl in gAdvArgLabels
+        dd .= "|" lbl
+    GuiControl,, AdvArgsDD, |%dd%
+}
+ShowAdvArgToolTip(text) {
+    global hAdvArgsDD, gAdvTipShown, gAdvTipLastText, gAdvTipHideMs
+    if (!hAdvArgsDD)
+        return
+    if (!DllCall("IsWindowVisible", "Ptr", hAdvArgsDD))
+        return
+    VarSetCapacity(rc, 16, 0)
+    if !DllCall("GetWindowRect", "Ptr", hAdvArgsDD, "Ptr", &rc)
+        return
+    left   := NumGet(rc, 0,  "Int")
+    top    := NumGet(rc, 4,  "Int")
+    right  := NumGet(rc, 8,  "Int")
+    bottom := NumGet(rc,12,  "Int")
+    sx := right + 10
+    sy := top   + 8
+    CoordMode, ToolTip, Screen
+    ToolTip,, , , 19
+    Sleep, 0
+    gAdvTipLastText := text
+    ToolTip, %text%, %sx%, %sy%, 19
+    gAdvTipShown := true
+    SetTimer, AdvTip_HideTimer, % "-" . gAdvTipHideMs
+}
+ShowAdvArgToolTipAt(text, sx, sy) {
+    global gAdvTipShown, gAdvTipLastText, gAdvTipHideMs
+    ClampToWorkArea(sx, sy)
+    CoordMode, ToolTip, Screen
+    ToolTip,, , , 19
+    Sleep, 0
+    gAdvTipLastText := text
+    ToolTip, %text%, %sx%, %sy%, 19
+    gAdvTipShown := true
+    SetTimer, AdvTip_HideTimer, % "-" . gAdvTipHideMs
+}
+ClampToWorkArea(ByRef sx, ByRef sy) {
+    VarSetCapacity(pt, 8, 0)
+    NumPut(sx, pt, 0, "Int")
+    NumPut(sy, pt, 4, "Int")
+    hMon := DllCall("User32.dll\MonitorFromPoint", "Int64", NumGet(pt, 0, "Int64"), "UInt", 2, "Ptr")
+    if (!hMon)
+        return
+    VarSetCapacity(mi, 40, 0)
+    NumPut(40, mi, 0, "UInt")
+    ok := DllCall("User32.dll\GetMonitorInfo", "Ptr", hMon, "Ptr", &mi)
+    if (ok) {
+        l := NumGet(mi, 20, "Int")
+        t := NumGet(mi, 24, "Int")
+        r := NumGet(mi, 28, "Int")
+        b := NumGet(mi, 32, "Int")
+        if (sx < l)
+            sx := l + 4
+        if (sy < t)
+            sy := t + 4
+        if (sx > r - 10)
+            sx := r - 10
+        if (sy > b - 10)
+            sy := b - 10
+    }
+}
+HideAdvArgToolTip() {
+    global gAdvTipShown, gAdvTipLastText
+    ToolTip,, , , 1
+    ToolTip,, , , 19
+    gAdvTipShown := false
+    gAdvTipLastText := ""
+    SetTimer, AdvTip_HideTimer, Off
+}
+AdvTip_HideTimer:
+    HideAdvArgToolTip()
+return
+OnWmCommand(wParam, lParam, msg, hwnd) {
+    global hAdvArgsDD, gHwndAdvList, gAdvLastHoverIndex, gAdvHoverTimerOn
+    code := (wParam >> 16) & 0xFFFF
+    ctl  := lParam
+    if (ctl != hAdvArgsDD)
+        return
+    if (code = 7) {
+        gHwndAdvList := 0
+        gAdvLastHoverIndex := -1
+        gHwndAdvList := GetComboListHwnd(hAdvArgsDD)
+        SetTimer, PollAdvListHover, 50
+        gAdvHoverTimerOn := true
+    }
+    else if (code = 8) {
+        SetTimer, PollAdvListHover, Off
+        gAdvHoverTimerOn := false
+        gHwndAdvList := 0
+        gAdvLastHoverIndex := -1
+        HideAdvArgToolTip()
+    }
+}
+PollAdvListHover:
+    global hAdvArgsDD, gHwndAdvList, gAdvLastHoverIndex, gAdvArgDetails
+    if (!gHwndAdvList) {
+        gHwndAdvList := GetComboListHwnd(hAdvArgsDD)
+        if (!gHwndAdvList) {
+            MouseGetPos,,, , _ctrlUnder, 2
+            WinGetClass, _clsUnder, ahk_id %_ctrlUnder%
+            if (_clsUnder = "ComboLBox")
+                gHwndAdvList := _ctrlUnder
+        }
+        if (!gHwndAdvList)
+            return
+    }
+    vis := DllCall("IsWindowVisible", "Ptr", gHwndAdvList)
+    if (!DllCall("IsWindow", "Ptr", gHwndAdvList) || !vis) {
+        gHwndAdvList := 0
+        gAdvLastHoverIndex := -1
+        HideAdvArgToolTip()
+        return
+    }
+    VarSetCapacity(pt, 8, 0)
+    DllCall("GetCursorPos", "Ptr", &pt)
+    mx := NumGet(pt, 0, "Int"), my := NumGet(pt, 4, "Int")
+    VarSetCapacity(p2, 8, 0)
+    NumPut(mx, p2, 0, "Int"), NumPut(my, p2, 4, "Int")
+    DllCall("ScreenToClient", "Ptr", gHwndAdvList, "Ptr", &p2)
+    cx := NumGet(p2, 0, "Int"), cy := NumGet(p2, 4, "Int")
+    lParam := (cy << 16) | (cx & 0xFFFF)
+    r := DllCall("SendMessage", "Ptr", gHwndAdvList, "UInt", 0x01A9, "Ptr", 0, "Ptr", lParam, "UInt")
+    idx := r & 0xFFFF
+    outside := (r >> 16) & 0xFFFF
+    if (outside || idx = 0xFFFF) {
+        gAdvLastHoverIndex := -1
+        HideAdvArgToolTip()
+        return
+    }
+    if (idx = gAdvLastHoverIndex)
+        return
+    gAdvLastHoverIndex := idx
+    itemText := ReadListItemText(gHwndAdvList, idx)
+    if (itemText = "") {
+        HideAdvArgToolTip()
+        return
+    }
+    if (!IsObject(gAdvArgDetails) || !gAdvArgDetails.HasKey(itemText)) {
+        HideAdvArgToolTip()
+        return
+    }
+    tipText := gAdvArgDetails[itemText]
+    if !GetListItemScreenPos(gHwndAdvList, idx, sx, sy) {
+        VarSetCapacity(pt2, 8, 0)
+        DllCall("GetCursorPos", "Ptr", &pt2)
+        sx := NumGet(pt2, 0, "Int") + 18
+        sy := NumGet(pt2, 4, "Int") - 8
+    }
+    ShowAdvArgToolTipAt(tipText, sx, sy)
+return
+GetComboListHwnd(hCombo) {
+    cbSize := 4 + 16 + 16 + 4 + (A_PtrSize*3)
+    VarSetCapacity(cbi, cbSize, 0)
+    NumPut(cbSize, cbi, 0, "UInt")
+    ok := DllCall("GetComboBoxInfo", "Ptr", hCombo, "Ptr", &cbi, "UInt")
+    if (!ok)
+        return 0
+    off := 4 + 16 + 16 + 4
+    hwndList := NumGet(cbi, off + 2*A_PtrSize, "Ptr")
+    return hwndList ? hwndList : 0
+}
+ListItemFromMouse(hwndList, ByRef idx, ByRef outside) {
+    VarSetCapacity(pt, 8, 0)
+    DllCall("GetCursorPos", "Ptr", &pt)
+    x := NumGet(pt, 0, "Int"), y := NumGet(pt, 4, "Int")
+    VarSetCapacity(p2, 8, 0)
+    NumPut(x, p2, 0, "Int"), NumPut(y, p2, 4, "Int")
+    DllCall("ScreenToClient", "Ptr", hwndList, "Ptr", &p2)
+    cx := NumGet(p2, 0, "Int"), cy := NumGet(p2, 4, "Int")
+    lParam := (cy << 16) | (cx & 0xFFFF)
+    r := DllCall("SendMessage", "Ptr", hwndList, "UInt", 0x01A9, "Ptr", 0, "Ptr", lParam, "UInt")
+    idx := r & 0xFFFF
+    outside := (r >> 16) & 0xFFFF
+    return (outside = 0)
+}
+ReadListItemText(hwndList, idx) {
+    len := DllCall("SendMessage", "Ptr", hwndList, "UInt", 0x018A, "Ptr", idx, "Ptr", 0, "Int")
+    if (len < 0)
+        return ""
+    VarSetCapacity(buf, len + 2, 0)
+    DllCall("SendMessage", "Ptr", hwndList, "UInt", 0x0189, "Ptr", idx, "Ptr", &buf, "Int")
+    return StrGet(&buf)
+}
+GetListItemScreenPos(hwndList, idx, ByRef sx, ByRef sy) {
+    VarSetCapacity(rc, 16, 0)
+    ok := DllCall("SendMessage", "Ptr", hwndList, "UInt", 0x0198, "Ptr", idx, "Ptr", &rc, "UInt")
+    if (!ok)
+        return false
+    DllCall("MapWindowPoints", "Ptr", hwndList, "Ptr", 0, "Ptr", &rc, "UInt", 2)
+    left   := NumGet(rc, 0,  "Int")
+    top    := NumGet(rc, 4,  "Int")
+    right  := NumGet(rc, 8,  "Int")
+    bottom := NumGet(rc, 12, "Int")
+    VarSetCapacity(pt, 8, 0)
+    NumPut(left + 1,  pt, 0, "Int")
+    NumPut(bottom + 1, pt, 4, "Int")
+    hMon := DllCall("User32.dll\MonitorFromPoint", "Int64", NumGet(pt, 0, "Int64"), "UInt", 2, "Ptr")
+    VarSetCapacity(mi, 40, 0)
+    NumPut(40, mi, 0, "UInt")
+    l := t := r := b := 0
+    if (hMon) {
+        if DllCall("User32.dll\GetMonitorInfo", "Ptr", hMon, "Ptr", &mi) {
+            l := NumGet(mi, 20, "Int")
+            t := NumGet(mi, 24, "Int")
+            r := NumGet(mi, 28, "Int")
+            b := NumGet(mi, 32, "Int")
+        }
+    }
+    sx := right + 10
+    sy := top   + 6
+    if (l = 0 && t = 0 && r = 0 && b = 0) {
+        return true
+    }
+    safeRight := 64
+    if (sx > r - safeRight) {
+        sx := left - 320
+    }
+    if (sy < t + 4)
+        sy := t + 4
+    if (sy > b - 10)
+        sy := b - 10
+    if (sx < l + 6)
+        sx := l + 6
+    if (sx > r - 10)
+        sx := r - 10
+    return true
+}
+OnMainMouseMove(wParam, lParam, msg, hwnd) {
+    global hAdvArgsDD, gAdvArgDetails, gHwndAdvList, gAdvHoverTimerOn
+    MouseGetPos, sx, sy, , ctrlHwnd, 2
+    WinGetClass, _mmCls, ahk_id %ctrlHwnd%
+    SendMessage, 0x0157, 0, 0,, ahk_id %hAdvArgsDD%
+    _isOpen := (ErrorLevel != 0) ? 1 : 0
+    if (_isOpen && (_mmCls = "ComboLBox")) {
+        if (gHwndAdvList != ctrlHwnd) {
+            gHwndAdvList := ctrlHwnd
+        }
+        if (!gAdvHoverTimerOn) {
+            SetTimer, PollAdvListHover, 50
+            gAdvHoverTimerOn := true
+        }
+        return
+    }
+    if (hwnd = gHwndAdvList)
+        return
+    if (_isOpen) {
+        if (!gAdvHoverTimerOn) {
+            if (!gHwndAdvList)
+                gHwndAdvList := GetComboListHwnd(hAdvArgsDD)
+            SetTimer, PollAdvListHover, 50
+            gAdvHoverTimerOn := true
+        }
+        return
+    } else {
+        if (gAdvHoverTimerOn) {
+            SetTimer, PollAdvListHover, Off
+            gAdvHoverTimerOn := false
+            gHwndAdvList := 0
+        }
+    }
+    if (ctrlHwnd = hAdvArgsDD) {
+        GuiControlGet, cur,, AdvArgsDD
+        if (cur != "" && cur != "(select arg...)" && IsObject(gAdvArgDetails) && gAdvArgDetails.HasKey(cur)) {
+            ShowAdvArgToolTip(gAdvArgDetails[cur])
+        } else {
+            HideAdvArgToolTip()
+        }
+    } else {
+        HideAdvArgToolTip()
+    }
+}
+OnAdvArgChoose:
+    global gAdvArgDetails
+    global hAdvArgsDD
+    Gui, Submit, NoHide
+    GuiControlGet, cur,, AdvArgsDD
+    if (cur = "" || cur = "(select arg...)") {
+        HideAdvArgToolTip()
+        Return
+    }
+    if (IsObject(gAdvArgDetails) && gAdvArgDetails.HasKey(cur)) {
+        tipText := gAdvArgDetails[cur]
+        ShowAdvArgToolTip(tipText)
+    } else {
+        HideAdvArgToolTip()
+    }
+Return
+AdvArgAdd:
+    global gAdvArgsMap
+    Gui, Submit, NoHide
+    GuiControlGet, cur,, AdvArgsDD
+    if (cur = "" || cur = "(select arg...)")
+        Return
+    if (!IsObject(gAdvArgsMap) || !gAdvArgsMap.HasKey(cur))
+        Return
+    flag := gAdvArgsMap[cur]
+    GuiControlGet, curExtra,, ExtraArgsEdit
+    if (curExtra = "")
+        new := flag
+    else
+        new := curExtra " " flag
+    GuiControl,, ExtraArgsEdit, %new%
+    GuiControl, Choose, AdvArgsDD, 0
+    HideAdvArgToolTip()
+    SaveSettings()
+Return
+if (ini_LastProfile != "" && gProfiles.HasKey(ini_LastProfile)) {
+    gVoiceWavPaths := []
+    for _, p in gProfiles[ini_LastProfile]
+        gVoiceWavPaths.Push(p)
+    GuiControl,, ProfileDD, % ini_LastProfile
+    UpdateVoiceWavDisplay()
+}
+BrowseMaster:
+    Gui, Submit, NoHide
+    startDir := ""
+    cur := MasterPath
+    if (cur != "") {
+        SplitPath, cur, , mdir
+        if (mdir != "")
+            startDir := mdir
+    }
+    if (startDir = "") {
+        IniRead, lm, %iniFile%, GUI, LastMasterDir
+        if (lm = "" || lm = "ERROR") {
+            if (HiggsDir = "") {
+                IniRead, ini_HDir, %iniFile%, Paths, HiggsDir,
+                HiggsDir := ini_HDir
+            }
+            startDir := HiggsDir "\examples\master"
+        } else {
+            startDir := lm
+        }
+    }
+    if !InStr(FileExist(startDir), "D")
+        FileCreateDir, %startDir%
+    FileSelectFile, chosen, , %startDir%, Select master WAV..., WAV (*.wav)
+    if (chosen != "") {
+        chosen := EnsureWavExt(chosen)
+        GuiControl,, MasterPath, % chosen
+        MasterPath := chosen
+        SplitPath, chosen, , chosenDir
+        if (chosenDir != "")
+            IniWrite, %chosenDir%, %iniFile%, GUI, LastMasterDir
+        CheckAppendButton()
+        MasterPlayer_Load(MasterPath)
+        SaveSettings()
+    }
+Return
+OnPersonalityChoose:
+    Gui, Submit, NoHide
+    GuiControlGet, curItem,, ProfDD
+    if (curItem = "")
+        Return
+    global gProfMap, gSelectedPersonality
+    if (gProfMap.HasKey(curItem)) {
+        gSelectedPersonality := gProfMap[curItem]
+    } else {
+        gSelectedPersonality := curItem
+    }
+    gVoiceWavPaths := []
+    GuiControl, Choose, VoiceWavDD, 0
+    UpdateRefPlayButton()
+    SaveSettings()
+Return
+ProfRemove:
+    Gui, Submit, NoHide
+    GuiControlGet, curItem,, ProfDD
+    if (curItem = "" || curItem = "(no profiles found)")
+        Return
+    MsgBox, 4, Confirm, Delete selected Personality?`n`nThis cannot be undone.
+    IfMsgBox, No
+        return
+    name := curItem
+    if (gProfMap.HasKey(curItem))
+        name := gProfMap[curItem]
+    ok := RemovePersonalityFromYaml(name)
+    if (ok) {
+        global gSelectedPersonality
+        gSelectedPersonality := ""
+        BuildProfileOptions()
+        GuiControl, Choose, ProfDD, 0
+        SaveSettings()
+    }
+Return
+ProfClear:
+    global gSelectedPersonality
+    gSelectedPersonality := ""
+    GuiControl, Choose, ProfDD, 0
+    SaveSettings()
+Return
+BuildProfileOptions() {
+    global HiggsDir, gProfMap, gSelectedPersonality
+    gProfMap := {}
+    ddItems := []
+    dir := HiggsDir "\examples\voice_prompts"
+    if InStr(FileExist(dir), "D") {
+        Loop, Files, % dir "\*.yaml", F
+        {
+            yamlPath := A_LoopFileFullPath
+            inProfiles := false
+            Loop, Read, %yamlPath%
+            {
+                line := A_LoopReadLine
+                t := Trim(line, " `t")
+                if (t = "" || SubStr(t,1,1) = "#")
+                    continue
+                if (!inProfiles) {
+                    if RegExMatch(t, "i)^profiles\s*:\s*$") {
+                        inProfiles := true
+                    }
+                    continue
+                }
+                if RegExMatch(line, "^\S") {
+                    break
+                }
+                if RegExMatch(line, "^\s+([^\s:#]+)\s*:", m) {
+                    key := m1
+                    if (key != "") {
+                        if !gProfMap.HasKey(key) {
+                            gProfMap[key] := key
+                            ddItems.Push(key)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (ddItems.Length() = 0)
+        ddItems.Push("(no profiles found)")
+    ddString := JoinDD(ddItems)
+    GuiControl,, ProfDD, |%ddString%
+    if (gSelectedPersonality != "")
+        GuiControl, ChooseString, ProfDD, %gSelectedPersonality%
+}
+ProfilesYamlPath() {
+    global HiggsDir
+    return HiggsDir "\examples\voice_prompts\profile.yaml"
+}
+EnsureProfilesYaml() {
+    p := ProfilesYamlPath()
+    if !FileExist(p) {
+        FileAppend, profiles:`r`n, %p%
+    } else {
+        FileRead, __y, %p%
+        if (SubStr(__y, 0) != "`n" && SubStr(__y, 0) != "`r")
+            FileAppend, `r`n, %p%
+    }
+}
+AppendPersonalityToYaml(name, details) {
+    p := ProfilesYamlPath()
+    EnsureProfilesYaml()
+    FileRead, src, %p%
+    lines := []
+    inProfiles := false
+    inserted := false
+    replaced := false
+
+    Loop, Parse, src, `n, `r
+    {
+        ln := A_LoopField
+        if (RegExMatch(Trim(ln, " `t"), "^(?i)profiles\s*:\s*$")) {
+            inProfiles := true
+            lines.Push(ln)
+            continue
+        }
+        if (inProfiles && RegExMatch(ln, "^\S")) {
+            if (!inserted && !replaced) {
+                lines.Push("  " . name . ": " . details)
+                inserted := true
+            }
+            inProfiles := false
+            if (ln != "")
+                lines.Push(ln)
+            continue
+        }
+        if (inProfiles && RegExMatch(ln, "^\s+" . RegExEscape(name) . "\s*:")) {
+            lines.Push("  " . name . ": " . details)
+            replaced := true
+            continue
+        }
+        if (inProfiles && Trim(ln) = "")
+            continue
+        lines.Push(ln)
+    }
+
+    if (src = "") {
+        lines := []
+        lines.Push("profiles:")
+        lines.Push("  " . name . ": " . details)
+        inserted := true
+    } else if (inProfiles && !inserted && !replaced) {
+        lines.Push("  " . name . ": " . details)
+        inserted := true
+    }
+
+    out := ""
+    for i, l in lines
+        out .= (i=1 ? "" : "`r`n") . l
+    FileDelete, %p%
+    FileAppend, %out%, %p%
+}
+RemovePersonalityFromYaml(name) {
+    p := ProfilesYamlPath()
+    if !FileExist(p)
+        return false
+    FileRead, src, %p%
+    lines := []
+    inProfiles := false
+    removed := false
+    Loop, Parse, src, `n, `r
+    {
+        ln := A_LoopField
+        if (RegExMatch(Trim(ln, " `t"), "^profiles\s*:\s*$")) {
+            inProfiles := true
+            lines.Push(ln)
+            continue
+        }
+        if (inProfiles && RegExMatch(ln, "^\S")) {
+            inProfiles := false
+            lines.Push(ln)
+            continue
+        }
+        if (inProfiles && RegExMatch(ln, "^\s+" . RegExEscape(name) . "\s*:")) {
+            removed := true
+            continue
+        }
+        lines.Push(ln)
+    }
+    out := ""
+    for i, l in lines
+        out .= (i=1 ? "" : "`r`n") . l
+    FileDelete, %p%
+    FileAppend, %out%`r`n, %p%
+    return removed
+}
+RegExEscape(s) {
+    esc := s
+    esc := StrReplace(esc, "\", "\\")
+    esc := StrReplace(esc, ".", "\.")
+    esc := StrReplace(esc, "+", "\+")
+    esc := StrReplace(esc, "*", "\*")
+    esc := StrReplace(esc, "?", "\?")
+    esc := StrReplace(esc, "^", "\^")
+    esc := StrReplace(esc, "$", "\$")
+    esc := StrReplace(esc, "(", "\(")
+    esc := StrReplace(esc, ")", "\)")
+    esc := StrReplace(esc, "[", "\[")
+    esc := StrReplace(esc, "]", "\]")
+    esc := StrReplace(esc, "{", "\{")
+    esc := StrReplace(esc, "}", "\}")
+    esc := StrReplace(esc, "|", "\|")
+    return esc
+}
+ProfCreate:
+    InputBox, pname, Create Personality, Enter Personality Name:
+    if (ErrorLevel || Trim(pname) = "")
+        return
+    InputBox, pdesc, Create Personality, Enter Personality Details:`n`n(Note: Ensure to always Include either Male or Female in your description for proper voice modulation).
+    if (ErrorLevel || Trim(pdesc) = "")
+        return
+    pname := Trim(pname, " `t`r`n")
+    pdesc := Trim(pdesc, " `t`r`n")
+    AppendPersonalityToYaml(pname, pdesc)
+    global gSelectedPersonality
+    gSelectedPersonality := pname
+    BuildProfileOptions()
+    GuiControl, ChooseString, ProfDD, %pname%
+    SaveSettings()
+return
+
+OnTranscriptSingleChoose:
+    Gui, Submit, NoHide
+    GuiControlGet, itm,, TranscriptSingleDD
+    if (itm = "")
+        Return
+    global gTranscriptSingleMap, gSelectedTranscriptSingle, gSelectedTranscripts
+    if (gTranscriptSingleMap.HasKey(itm)) {
+        gSelectedTranscriptSingle := EnsureTxtExt(gTranscriptSingleMap[itm])
+        gSelectedTranscripts := []
+        GuiControl, Choose, TranscriptMultiDD, 0
+        UpdateTranscriptDisplays()
+        SaveSettings()
+    }
+Return
+OnTranscriptMultiChoose:
+    Gui, Submit, NoHide
+    GuiControlGet, itm,, TranscriptMultiDD
+    if (itm = "")
+        Return
+    global gTranscriptMultiMap, gSelectedTranscripts, gSelectedTranscriptSingle
+    if (gTranscriptMultiMap.HasKey(itm)) {
+        path := EnsureTxtExt(gTranscriptMultiMap[itm])
+        gSelectedTranscripts := []
+        gSelectedTranscripts.Push(path)
+        gSelectedTranscriptSingle := ""
+        GuiControl, Choose, TranscriptSingleDD, 0
+        UpdateTranscriptDisplays()
+        SaveSettings()
+    }
+Return
+TranscriptMultiClear:
+    global gSelectedTranscripts, gSelectedTranscriptSingle
+    gSelectedTranscripts := []
+    gSelectedTranscriptSingle := ""
+    GuiControl, Choose, TranscriptMultiDD, 0
+    GuiControl, Choose, TranscriptSingleDD, 0
+    UpdateTranscriptDisplays()
+    SaveSettings()
+Return
+BuildTranscriptOptions() {
+    global HiggsDir, gTranscriptSingleMap, gTranscriptMultiMap
+    gTranscriptSingleMap := {}
+    gTranscriptMultiMap  := {}
+    sDir := HiggsDir "\examples\transcript\single_speaker"
+    mDir := HiggsDir "\examples\transcript\multi_speaker"
+    sItems := []
+    mItems := []
+    if InStr(FileExist(sDir), "D") {
+        Loop, Files, % sDir "\*.txt", F
+        {
+            fn := A_LoopFileName
+            path := A_LoopFileFullPath
+            label := fn
+            gTranscriptSingleMap[label] := path
+            sItems.Push(label)
+        }
+    }
+    if InStr(FileExist(mDir), "D") {
+        Loop, Files, % mDir "\*.txt", F
+        {
+            fn := A_LoopFileName
+            path := A_LoopFileFullPath
+            label := fn
+            gTranscriptMultiMap[label] := path
+            mItems.Push(label)
+        }
+    }
+    if (sItems.Length() = 0)
+        sItems.Push("(no single_speaker .txt)")
+    if (mItems.Length() = 0)
+        mItems.Push("(no multi_speaker .txt)")
+    sString := JoinDD(sItems)
+    mString := JoinDD(mItems)
+    GuiControl,, TranscriptSingleDD, |%sString%
+    GuiControl,, TranscriptMultiDD,  |%mString%
+}
+UpdateTranscriptDisplays() {
+    global gSelectedTranscriptSingle, gSelectedTranscripts
+    global gTranscriptSingleMap, gTranscriptMultiMap
+    if (gSelectedTranscriptSingle != "") {
+        t := EnsureTxtExt(gSelectedTranscriptSingle)
+        SplitPath, t, onlyName
+        GuiControl,, TranscriptMultiList, %onlyName%
+        lbl := ""
+        for k, p in gTranscriptSingleMap {
+            if (EnsureTxtExt(p) = t) {
+                lbl := k
+                break
+            }
+        }
+        if (lbl != "")
+            GuiControl, ChooseString, TranscriptSingleDD, %lbl%
+        GuiControl, Choose, TranscriptMultiDD, 0
+        return
+    }
+    if (gSelectedTranscripts.Length() > 1) {
+        first := gSelectedTranscripts[1]
+        gSelectedTranscripts := []
+        gSelectedTranscripts.Push(first)
+    }
+    if (gSelectedTranscripts.Length() >= 1) {
+        first := EnsureTxtExt(gSelectedTranscripts[1])
+        SplitPath, first, firstName
+        GuiControl,, TranscriptMultiList, %firstName%
+        lbl2 := ""
+        for k2, p2 in gTranscriptMultiMap {
+            if (EnsureTxtExt(p2) = first) {
+                lbl2 := k2
+                break
+            }
+        }
+        if (lbl2 != "")
+            GuiControl, ChooseString, TranscriptMultiDD, %lbl2%
+        GuiControl, Choose, TranscriptSingleDD, 0
+        return
+    }
+    GuiControl,, TranscriptMultiList, (none)
+    GuiControl, Choose, TranscriptSingleDD, 0
+    GuiControl, Choose, TranscriptMultiDD, 0
+}
+JoinDD(arr) {
+    s := ""
+    for i, v in arr
+        s .= (i=1 ? "" : "|") . v
+    return s
+}
+EnsureTxtExt(path) {
+    if (path = "")
+        return path
+    SplitPath, path, name, dir, ext, name_no_ext
+    if (ext = "" || ext != "txt") {
+        if (dir != "")
+            return dir "\" name_no_ext ".txt"
+        else
+            return name_no_ext ".txt"
+    }
+    return path
+}
+BrowseVoiceWavs:
+    startDir := ""
+    if (gSpeakerRoot != "" && InStr(FileExist(gSpeakerRoot), "D"))
+        startDir := gSpeakerRoot
+    else {
+        def := HiggsDir "\examples\voice_prompts"
+        if (InStr(FileExist(def), "D"))
+            startDir := def
+        else
+            startDir := A_ScriptDir
+    }
+    FileSelectFolder, chosen, *%startDir%, 3, Select folder containing speaker WAVs
+    if (ErrorLevel || chosen = "")
+        Return
+    gSpeakerRoot := chosen
+    IniWrite, %gSpeakerRoot%, %iniFile%, GUI, VoiceRoot
+    RefPlayer_StopAndClose()
+    BuildVoiceWavOptions()
+    UpdateRefPlayButton()
+    SaveSettings()
+Return
+AddVoice:
+    if (gLastWavPath = "" || !FileExist(gLastWavPath)) {
+        MsgBox, 48, Info, No generated clip to add. Generate first.
+        Return
+    }
+    destDir := gAddVoiceRoot
+    if (destDir = "")
+        destDir := HiggsDir "\examples\voice_prompts"
+    if !InStr(FileExist(destDir), "D")
+        FileCreateDir, %destDir%
+    SplitPath, gLastWavPath, fname, , , fname_no_ext
+    defaultName := fname_no_ext
+    defaultName := RegExReplace(defaultName, "^\s+|\s+$")
+    InputBox, vname, Name Voice, Enter a name for this voice:, , 400, 140, , , , , %defaultName%
+    if (ErrorLevel)
+        Return
+    vname := Trim(vname, " `t`r`n")
+    if (vname = "")
+        vname := defaultName
+    safe := vname
+    safe := RegExReplace(safe, "[^\w\- ]", "_")
+    StringReplace, safe, safe, %A_Space%, _, All
+    while InStr(safe, "__")
+        StringReplace, safe, safe, __, _, All
+    if (safe = "")
+        safe := defaultName
+    base := safe
+    idx := 1
+    Loop
+    {
+        testW := destDir "\" base ".wav"
+        testT := destDir "\" base ".txt"
+        if !(FileExist(testW) || FileExist(testT))
+            break
+        idx++
+        base := safe "_" idx
+        if (idx > 999)
+            break
+    }
+    destWav := destDir "\" base ".wav"
+    FileCopy, %gLastWavPath%, %destWav%, 0
+    if (ErrorLevel) {
+        FileCopy, %gLastWavPath%, %destWav%, 1
+    }
+    destTxt := destDir "\" base ".txt"
+    t := gLastTranscriptText
+    FileDelete, %destTxt%
+    FileAppend, %t%, %destTxt%
+    SplitPath, destWav, _fn, _dir
+    SplitPath, _dir, _lastFolder
+    _display := _lastFolder "\" _fn
+    AppendLog("> Added voice: " _display)
+    if (gSpeakerRoot = destDir) {
+        BuildVoiceWavOptions()
+        GuiControl, ChooseString, VoiceWavDD, %base%
+        UpdateRefPlayButton()
+        SaveSettings()
+    }
+Return
+OpenFolder:
+    Gui, Submit, NoHide
+    dir := LastGenPath
+    if (dir = "" || dir = "ERROR")
+        dir := HiggsDir
+    if !InStr(FileExist(dir), "D")
+        FileCreateDir, %dir%
+    Run, % "explorer.exe " . """" dir """"
+Return
+SaveSettingsBtn:
+    SaveSettings()
+    AppendLog("Settings saved.")
+Return
+CancelGen:
+    StopSynthesis()
+    StreamReset()
+Return
+OnOutputEditChange:
+    global LastGenPath, iniFile
+    Gui, Submit, NoHide
+    cur := OutputInput
+    if (IsAbsPath(cur))
+    {
+        SplitPath, cur, name, dir, ext, name_no_ext
+        if (dir != "")
+        {
+            LastGenPath := dir
+            IniWrite, %LastGenPath%, %iniFile%, GUI, LastGenPath
+        }
+        if (name_no_ext != "")
+            GuiControl,, OutputInput, % name_no_ext
+        else
+            GuiControl,, OutputInput, % name
+        cur := OutputInput
+    }
+    SplitPath, cur, name2, dir2
+    ParseBaseDigits(name2, base, n)
+    gSeqPrevBase := base
+    gSeqPrevDir  := dir2
+    gSeqPrevHadDigits := (n >= 1)
+Return
+
+AppendtoMasterEnd:
+    Gui, Submit, NoHide
+    if (gLastWavPath = "" || !FileExist(gLastWavPath)) {
+        MsgBox, 48, Info, No generated clip to append. Generate first.
+        Return
+    }
+    mp := EnsureWavExt(MasterPath)
+    if (mp = "") {
+        MsgBox, 48, Info, Please choose a master file first.
+        Return
+    }
+    if (SubStr(mp, 2, 1) != ":" && SubStr(mp, 1, 2) != "\\")
+        mp := HiggsDir "\" mp
+    SplitPath, mp, , mdir
+    if !InStr(FileExist(mdir), "D")
+        FileCreateDir, % mdir
+    MasterPlayer_StopAndClose()
+    ClipPlayer_StopAndClose()
+    padVal := SilencePadMs + 0
+    if (padVal < 0)
+        padVal := 0
+    curClip := gLastWavPath
+    if (SubStr(curClip, 2, 1) != ":" && SubStr(curClip, 1, 2) != "\\")
+        curClip := HiggsDir "\" curClip
+    curClip := EnsureWavExt(curClip)
+    lastApp := gLastAppendedPath
+    if (lastApp != "") {
+        lastApp2 := lastApp
+        if (SubStr(lastApp2, 2, 1) != ":" && SubStr(lastApp2, 1, 2) != "\\")
+            lastApp2 := HiggsDir "\" lastApp2
+        lastApp2 := EnsureWavExt(lastApp2)
+        StringLower, curClipL, curClip
+        StringLower, lastAppL, lastApp2
+        if (curClipL = lastAppL) {
+            MsgBox, 4, Confirm duplicate, This appears to be the same clip last appended:`n`n%curClip%`n`nAppend again?
+            IfMsgBox, No
+                Return
+        }
+    }
+    masterBak := mp ".undo_bak_" A_TickCount
+    if (FileExist(masterBak))
+        FileDelete, %masterBak%
+    FileCopy, %mp%, %masterBak%, 1
+    if (ErrorLevel) {
+        MsgBox, 16, Append failed, % "Could not create undo backup of master."
+        Return
+    }
+    success := WavAppend(mp, curClip, err, padVal)
+    if (success) {
+        AppendLog("> Appended to master: " mp)
+        GuiControl,, MasterPath, % mp
+        AppendTranscriptToMaster(mp)
+        gLastAppendedPath := curClip
+        IniWrite, %gLastAppendedPath%, %iniFile%, GUI, LastAppendedPath
+        clipDeleted := 0
+        clipBak := ""
+        if (DeleteAfterAppend = 1) {
+            clipBak := mdir "\undo_clip_" A_TickCount ".wav"
+            FileCopy, %curClip%, %clipBak%, 1
+            if (ErrorLevel)
+                clipBak :=
+            StopAudio()
+            toDelete := gLastWavPath
+            FileDelete, %toDelete%
+            if (ErrorLevel) {
+                AppendLog("! Could not delete source clip: " toDelete)
+            } else {
+                AppendLog("> Deleted source clip: " toDelete)
+                gLastWavPath := ""
+                IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+                AppendedLastFile := true
+                GuiControl, Disable, BtnAddVoice
+                GuiControl, Disable, BtnPlayClip
+                GuiControl, Disable, BtnStopPlay
+                GuiControl, Disable, SeekClip
+                clipDeleted := 1
+            }
+        }
+        gUndoReady := 1
+        gUndoMasterPath := mp
+        gUndoMasterBackupPath := masterBak
+        gUndoClipPath := curClip
+        gUndoClipBackupPath := clipBak
+        gUndoClipWasDeleted := clipDeleted
+        IniWrite, %gUndoReady%, %iniFile%, GUI, UndoReady
+        IniWrite, %gUndoMasterPath%, %iniFile%, GUI, UndoMasterPath
+        IniWrite, %gUndoMasterBackupPath%, %iniFile%, GUI, UndoMasterBackup
+        IniWrite, %gUndoClipPath%, %iniFile%, GUI, UndoClipPath
+        IniWrite, %gUndoClipBackupPath%, %iniFile%, GUI, UndoClipBackup
+        IniWrite, %gUndoClipWasDeleted%, %iniFile%, GUI, UndoClipWasDeleted
+        AppendLog("> Undo point saved.")
+        UndoStack_Push(gUndoMasterPath, gUndoMasterBackupPath, gUndoClipPath, gUndoClipBackupPath)
+        UndoStack_TopToGlobals()
+        MasterPlayer_Load(mp)
+        CheckAppendButton()
+        UpdateUndoButton()
+    } else {
+        MsgBox, 16, Append failed, % "Append failed:`n" err
+        AppendLog("! Append failed: " err)
+        if (FileExist(masterBak))
+            FileDelete, %masterBak%
+    }
+
+Return
+PrependtoMasterStart:
+    Gui, Submit, NoHide
+    if (gLastWavPath = "" || !FileExist(gLastWavPath)) {
+        MsgBox, 48, Info, No generated clip to append. Generate first.
+        Return
+    }
+    mp := EnsureWavExt(MasterPath)
+    if (mp = "") {
+        MsgBox, 48, Info, Please choose a master file first.
+        Return
+    }
+    if (SubStr(mp, 2, 1) != ":" && SubStr(mp, 1, 2) != "\\")
+        mp := HiggsDir "\" mp
+    SplitPath, mp, , mdir
+    if !InStr(FileExist(mdir), "D")
+        FileCreateDir, % mdir
+    MasterPlayer_StopAndClose()
+    ClipPlayer_StopAndClose()
+    padVal := SilencePadMs + 0
+    if (padVal < 0)
+        padVal := 0
+    curClip := gLastWavPath
+    if (SubStr(curClip, 2, 1) != ":" && SubStr(curClip, 1, 2) != "\\")
+        curClip := HiggsDir "\" curClip
+    curClip := EnsureWavExt(curClip)
+    lastApp := gLastAppendedPath
+    if (lastApp != "") {
+        lastApp2 := lastApp
+        if (SubStr(lastApp2, 2, 1) != ":" && SubStr(lastApp2, 1, 2) != "\\")
+            lastApp2 := HiggsDir "\" lastApp2
+        lastApp2 := EnsureWavExt(lastApp2)
+        StringLower, curClipL, curClip
+        StringLower, lastAppL, lastApp2
+        if (curClipL = lastAppL) {
+            MsgBox, 4, Confirm duplicate, This appears to be the same clip last appended:`n`n%curClip%`n`nAppend again?
+            IfMsgBox, No
+                Return
+        }
+    }
+    masterBak := mp ".undo_bak_" A_TickCount
+    if (FileExist(masterBak))
+        FileDelete, %masterBak%
+    FileCopy, %mp%, %masterBak%, 1
+    if (ErrorLevel) {
+        MsgBox, 16, Append failed, % "Could not create undo backup of master."
+        Return
+    }
+    success := WavPrepend(mp, curClip, err, padVal)
+    if (success) {
+        AppendLog("> Prepended to master: " mp)
+        GuiControl,, MasterPath, % mp
+        PrependTranscriptToMaster(mp)
+        gLastAppendedPath := curClip
+        IniWrite, %gLastAppendedPath%, %iniFile%, GUI, LastAppendedPath
+        clipDeleted := 0
+        clipBak := ""
+        if (DeleteAfterAppend = 1) {
+            clipBak := mdir "\undo_clip_" A_TickCount ".wav"
+            FileCopy, %curClip%, %clipBak%, 1
+            if (ErrorLevel)
+                clipBak :=
+            StopAudio()
+            toDelete := gLastWavPath
+            FileDelete, %toDelete%
+            if (ErrorLevel) {
+                AppendLog("! Could not delete source clip: " toDelete)
+            } else {
+                AppendLog("> Deleted source clip: " toDelete)
+                gLastWavPath := ""
+                IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+                AppendedLastFile := true
+                GuiControl, Disable, BtnAddVoice
+                GuiControl, Disable, BtnPlayClip
+                GuiControl, Disable, BtnStopPlay
+                GuiControl, Disable, SeekClip
+                clipDeleted := 1
+            }
+        }
+        gUndoReady := 1
+        gUndoMasterPath := mp
+        gUndoMasterBackupPath := masterBak
+        gUndoClipPath := curClip
+        gUndoClipBackupPath := clipBak
+        gUndoClipWasDeleted := clipDeleted
+        IniWrite, %gUndoReady%, %iniFile%, GUI, UndoReady
+        IniWrite, %gUndoMasterPath%, %iniFile%, GUI, UndoMasterPath
+        IniWrite, %gUndoMasterBackupPath%, %iniFile%, GUI, UndoMasterBackup
+        IniWrite, %gUndoClipPath%, %iniFile%, GUI, UndoClipPath
+        IniWrite, %gUndoClipBackupPath%, %iniFile%, GUI, UndoClipBackup
+        IniWrite, %gUndoClipWasDeleted%, %iniFile%, GUI, UndoClipWasDeleted
+        AppendLog("> Undo point saved.")
+        UndoStack_Push(gUndoMasterPath, gUndoMasterBackupPath, gUndoClipPath, gUndoClipBackupPath)
+        UndoStack_TopToGlobals()
+        MasterPlayer_Load(mp)
+        CheckAppendButton()
+        UpdateUndoButton()
+    } else {
+        MsgBox, 16, Append failed, % "Append failed:`n" err
+        AppendLog("! Append failed: " err)
+        if (FileExist(masterBak))
+            FileDelete, %masterBak%
+    }
+Return
+UndoAppend:
+if (UndoStack_Size() < 1)
+    Return
+e := ""
+okPop := UndoStack_Pop(e)
+if (!okPop || !IsObject(e))
+    Return
+mp := e.masterPath
+mbak := e.masterBackup
+cpath := e.clipPath
+cbak := e.clipBackup
+MasterPlayer_StopAndClose()
+ClipPlayer_StopAndClose()
+if (mbak != "" && FileExist(mbak)) {
+    FileCopy, %mbak%, %mp%, 1
+    if (ErrorLevel) {
+        MsgBox, 16, Undo failed, Could not restore master.
+        return
+    }
+    FileDelete, %mbak%
+    AppendLog("> Undo: Master restored: " mp)
+} else {
+    MsgBox, 16, Undo failed, No master backup found.
+    return
+}
+if (cbak != "") {
+    if (!FileExist(cpath) && FileExist(cbak)) {
+        SplitPath, cpath, , cdir
+        if !InStr(FileExist(cdir), "D")
+            FileCreateDir, %cdir%
+        FileCopy, %cbak%, %cpath%, 1
+        if (!ErrorLevel) {
+            FileDelete, %cbak%
+            AppendLog("> Undo: Restored deleted clip: " cpath)
+            gLastWavPath := cpath
+            IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+            ClipPlayer_Load(gLastWavPath)
+            GuiControl, Enable, BtnAddVoice
+            GuiControl, Enable, BtnPlayClip
+            GuiControl, Enable, BtnStopPlay
+            GuiControl, Enable, SeekClip
+        }
+    }
+}
+gLastAppendedPath := ""
+IniWrite, %gLastAppendedPath%, %iniFile%, GUI, LastAppendedPath
+AppendedLastFile := 0
+MasterPlayer_Load(mp)
+GuiControl,, MasterPath, % mp
+UndoStack_TopToGlobals()
+IniWrite, %gUndoReady%, %iniFile%, GUI, UndoReady
+IniWrite, %gUndoMasterPath%, %iniFile%, GUI, UndoMasterPath
+IniWrite, %gUndoMasterBackupPath%, %iniFile%, GUI, UndoMasterBackup
+IniWrite, %gUndoClipPath%, %iniFile%, GUI, UndoClipPath
+IniWrite, %gUndoClipBackupPath%, %iniFile%, GUI, UndoClipBackup
+IniWrite, %gUndoClipWasDeleted%, %iniFile%, GUI, UndoClipWasDeleted
+CheckAppendButton()
+UpdateUndoButton()
+SaveSettings()
+Return
+GenerateWav:
+    Gui, Submit, NoHide
+    Log_Clear()
+    gLog := ""
+    SaveSettings()
+    valid := 1
+    for _, rp in gVoiceWavPaths {
+        if (!EnsureTranscriptForWav(rp)) {
+            valid := 0
+            break
+        }
+    }
+    if (!valid) {
+        AppendLog("! Cancelled: missing transcript for selected voice.")
+        Return
+    }
+    gPrevLastGenPath := gLastGenPath
+    gIsGenerating := true
+    UpdateClipControlsEnabled()
+    transcriptText := TextInput
+    scenePrompt := ScenePromptInput
+    outPath         := OutputInput
+    minimizeConsole := MinimizeConsole
+    showVerbose     := ShowVerbose
+    gStreamMode     := StreamMode
+    userSeedTxt := SeedInput
+    useSeed := ""
+    if (RegExMatch(Trim(userSeedTxt), "^\d+$")) {
+        useSeed := userSeedTxt + 0
+    } else {
+        Random, randSeed, 1, 2147483647
+        useSeed := randSeed
+    }
+    gLastSeed := useSeed
+    if (outPath = "")
+        outPath := "Out.wav"
+    outPath := EnsureWavExt(outPath)
+    baseDir := LastGenPath
+    if (baseDir = "" || baseDir = "ERROR")
+        baseDir := HiggsDir
+    if (SubStr(outPath, 2, 1) != ":" && SubStr(outPath, 1, 2) != "\\")
+        outPath := baseDir "\" outPath
+    SplitPath, outPath, , outDir
+    if !InStr(FileExist(outDir), "D")
+        FileCreateDir, % outDir
+    gLastWavPath := outPath
+    if !FileExist(pyExe) {
+        MsgBox, 16, Error, Cannot find Python at:`n%pyExe%`nPlease point venvDir to your Higgs environment.
+        gIsGenerating := false
+        UpdateClipControlsEnabled()
+        Return
+    }
+    genPy := HiggsDir "\examples\generation.py"
+    if !FileExist(genPy) {
+        if (ShowVerbose = 1)
+            AppendLog("! Missing examples\generation.py at: " genPy)
+        MsgBox, 16, Error, could not find
+        gIsGenerating := false
+        UpdateClipControlsEnabled()
+        Return
+    }
+    clipPlayer.Stop()
+    clipPlayer.Seek(0, true)
+    ClipPlayer_StopAndClose()
+    StopSynthesis()
+    StopAudio()
+    StreamReset()
+    if (ShowVerbose = 1) {
+        AppendLog("> Higgs mode: using Custom list as --ref_audio (WAV labels), and Prof Profiles for profile:<name>.")
+    }
+    gLastTranscriptText := ""
+    if (gSelectedTranscriptSingle != "") {
+        __t1 := EnsureTxtExt(gSelectedTranscriptSingle)
+        FileRead, gLastTranscriptText, %__t1%
+    } else if (gSelectedTranscripts.Length() >= 1) {
+        __t2 := EnsureTxtExt(gSelectedTranscripts[1])
+        FileRead, gLastTranscriptText, %__t2%
+    } else {
+        gLastTranscriptText := transcriptText
+    }
+    args  := ""
+tt := Trim(transcriptText)
+if (tt != "") {
+    args .= " --transcript " . Q(tt)
+    if (ShowVerbose = 1)
+        AppendLog("> Passing --transcript (text prompt)")
+}
+sp := Trim(scenePrompt)
+spL := ""
+StringLower, spL, sp
+if (sp != "" && spL != "empty") {
+    args .= " --scene_prompt " . Q(sp)
+}
+    refList := ""
+    if (gVoiceWavPaths.Length() >= 1) {
+        processedRefs := []
+        for _, rr in gVoiceWavPaths {
+            try {
+                safeRef := PrepareRefAudioForHiggs(rr)
+            } catch e {
+                safeRef := rr
+                if (SubStr(safeRef, -3) = ".wav")
+                    safeRef := SubStr(safeRef, 1, StrLen(safeRef)-4)
+            }
+            if (safeRef != "") {
+                args .= " --ref_audio " . Q(safeRef)
+                if (ShowVerbose = 1)
+                    AppendLog("> Passing --ref_audio (wav label) -> " safeRef)
+                refList := (refList = "" ? safeRef : refList "," safeRef)
+            }
+        }
+    }
+if (gSelectedPersonality != "") {
+    args .= " --ref_audio profile:" . gSelectedPersonality
+    if (ShowVerbose = 1)
+        AppendLog("> Passing --ref_audio (profile) -> profile:" gSelectedPersonality)
+    refList := (refList = "" ? "profile:" gSelectedPersonality : refList ",profile:" gSelectedPersonality)
+}
+    if (RefAudioInSystem = 1) {
+        args .= " --ref_audio_in_system_message"
+    }
+    if (gSelectedTranscriptSingle != "") {
+        tpath := EnsureTxtExt(gSelectedTranscriptSingle)
+        args .= " --transcript " . tpath
+        if (ShowVerbose = 1)
+            AppendLog("> Using single transcript: " tpath)
+    } else if (gSelectedTranscripts.Length() >= 1) {
+        for _, mp in gSelectedTranscripts {
+            mpath := EnsureTxtExt(mp)
+            args .= " --transcript " . mpath
+            if (ShowVerbose = 1)
+                AppendLog("> Adding multi transcript: " mpath)
+        }
+    } else {
+        if (ShowVerbose = 1)
+            AppendLog("> No transcript passed (scene only).")
+    }
+    GuiControlGet, extraArgsText,, ExtraArgsEdit
+    extraArgsText := Trim(extraArgsText)
+    if (extraArgsText != "") {
+        args .= " " . extraArgsText
+        if (ShowVerbose = 1)
+            AppendLog("> Appended extra args: " extraArgsText)
+    }
+    if (refList = "")
+        refList := "default"
+    gLastRefAudText := refList
+    args .= " --seed " . useSeed
+    args .= " --out_path " . Q(outPath)
+    core := Q(pyExe) . " -u " . Q(genPy) . args
+    if (ShowVerbose = 1) {
+        gLogOutPath := outDir "\higgs_stdout.log"
+        gLogErrPath := outDir "\higgs_stderr.log"
+        if (FileExist(gLogOutPath))
+            FileDelete, % gLogOutPath
+        if (FileExist(gLogErrPath))
+            FileDelete, % gLogErrPath
+        cmdEcho := outDir "\higgs_command.cmd.txt"
+        FileDelete, %cmdEcho%
+        FileAppend, % core "`r`n", %cmdEcho%
+        AppendLog("> Working dir: " HiggsDir)
+        AppendLog("> Command:")
+        AppendLog("")
+        AppendLog(FormatCommandForLog(core))
+        AppendLog("> Stdout log: " gLogOutPath)
+        AppendLog("> Stderr log: " gLogErrPath)
+    } else {
+        gLogOutPath := ""
+        gLogErrPath := ""
+        AppendLog("> Command:")
+        AppendLog("")
+        AppendLog(FormatCommandForLog(core))
+    }
+    GuiControl, Disable, BtnGen
+    GuiControl, Enable,  BtnCancel
+    GuiControl, Disable, BtnAddVoice
+    GuiControl, Disable, BtnPlayClip
+    GuiControl, Disable, BtnStopPlay
+    GuiControl, Disable, BtnAppendMaster
+    GuiControl, Disable, BtnPrependMaster
+    gProcess := ExecStartRedirect(core, HiggsDir, gLogOutPath, gLogErrPath)
+    if (ShowVerbose = 1) {
+        StartTail(gLogOutPath, gLogErrPath)
+    }
+    if (minimizeConsole = 1) {
+        EnforceProtocol()
+    }
+    SetTimer, PumpOutput, 200
+Return
+PumpOutput:
+    if !gProcess {
+        SetTimer, PumpOutput, Off
+        Return
+    }
+    if (gProcess.Status = 0) {
+        Return
+    }
+    exitCode := gProcess.ExitCode
+    outAll := ""
+    errAll := ""
+    try outAll := gProcess.StdOut.ReadAll()
+    catch
+        outAll := ""
+    try errAll := gProcess.StdErr.ReadAll()
+    catch
+        errAll := ""
+    SetTimer, PumpOutput, Off
+    proc := gProcess
+    gProcess := ""
+    if (outAll != "") {
+        Loop, Parse, outAll, `n, `r
+        {
+            line := A_LoopField
+            if (line = "")
+                continue
+            Gui, Submit, NoHide
+            if !(ShowVerbose = 1) {
+                if RegExMatch(line, "i)^\s*>\s*tts_models\/.+is already downloaded\.$")
+                    continue
+                if RegExMatch(line, "i)^\s*>\s*Running:")
+                    continue
+                if RegExMatch(line, "i)^\s*>\s*Using model:")
+                    continue
+                if RegExMatch(line, "i)^\s*>\s*Text splitted to sentences\.")
+                    continue
+                if RegExMatch(line, "i)^\s*>?\s*Text:")
+                    continue
+            }
+            if (ShowVerbose = 1) || !RegExMatch(line, "i)^STREAM_")
+                AppendLog(line)
+            TryExtractMetrics(line)
+        }
+    }
+    if (errAll != "") {
+        Loop, Parse, errAll, `n, `r
+        {
+            eline := A_LoopField
+            if (eline = "")
+                continue
+            Gui, Submit, NoHide
+            AppendLog("[ERR] " eline)
+        }
+    }
+    GuiControl, Enable, BtnGen
+    GuiControl, Disable, BtnCancel
+    if (exitCode = 0) {
+          gIsGenerating := false
+        if (gLastWavPath != "" && FileExist(gLastWavPath)) {
+            GuiControl, Enable, SeekClip
+            GuiControl, Enable, BtnAddVoice
+            GuiControl, Enable, BtnPlayClip
+            GuiControl, Enable, BtnStopPlay
+            GuiControl, Enable, BtnAppendMaster
+            GuiControl, Enable, BtnPrependMaster
+            SaveSettings()
+        } else {
+           gIsGenerating := false
+            gLastGenPath := gLastWavPath
+            Gui, Submit, NoHide
+            outPath := OutputInput
+            outPath := EnsureWavExt(outPath)
+            baseDir := LastGenPath
+            if (baseDir = "" || baseDir = "ERROR")
+                baseDir := HiggsDir
+            if (SubStr(outPath, 2, 1) != ":" && SubStr(outPath, 1, 2) != "\\")
+                outPath := baseDir "\" outPath
+            if (FileExist(outPath)) {
+                gLastWavPath := outPath    
+                GuiControl, Enable, BtnAddVoice
+                GuiControl, Enable, BtnPlayClip
+                GuiControl, Enable, BtnStopPlay
+                GuiControl, Enable, BtnAppendMaster
+                GuiControl, Enable, BtnPrependMaster
+            }
+        }
+        Gui, Submit, NoHide
+        prev := gPrevLastGenPath
+        cur := gLastGenPath
+        app := gLastAppendedPath
+        if (prev != "") {
+            prevAbs := prev
+            if (SubStr(prevAbs, 2, 1) != ":" && SubStr(prevAbs, 1, 2) != "\\")
+                prevAbs := HiggsDir "\" prevAbs
+            prevAbs := EnsureWavExt(prevAbs)
+        } else {
+            prevAbs :=
+        }
+        if (cur != "") {
+            curAbs := cur
+            if (SubStr(curAbs, 2, 1) != ":" && SubStr(curAbs, 1, 2) != "\\")
+                curAbs := HiggsDir "\" curAbs
+            curAbs := EnsureWavExt(curAbs)
+        } else {
+            curAbs :=
+        }
+        if (app != "") {
+            appAbs := app
+            if (SubStr(appAbs, 2, 1) != ":" && SubStr(appAbs, 1, 2) != "\\")
+                appAbs := HiggsDir "\" appAbs
+            appAbs := EnsureWavExt(appAbs)
+        } else {
+            appAbs :=
+        }
+        prevL := ""
+        curL := ""
+        appL := ""
+        StringLower, prevL, prevAbs
+        StringLower, curL, curAbs
+        StringLower, appL, appAbs
+if (DeleteOnNewGen = 1) {
+    if (prevAbs != "" && FileExist(prevAbs)) {
+        if (prevL != curL && prevL != appL) {
+            delOk := 0
+            delRoot1 := LastGenPath
+            if (delRoot1 = "" || delRoot1 = "ERROR")
+                delRoot1 := HiggsDir
+            StringLower, delRoot1L, delRoot1
+            delRoot2 := HiggsDir "\examples\out"
+            StringLower, delRoot2L, delRoot2
+            if (SubStr(prevL, 1, StrLen(delRoot1L)) = delRoot1L)
+                delOk := 1
+            else if (SubStr(prevL, 1, StrLen(delRoot2L)) = delRoot2L)
+                delOk := 1
+            if (delOk) {
+                FileDelete, %prevAbs%
+                if (ErrorLevel) {
+                    AppendLog("! Could not delete unused clip: " prevAbs)
+                } else {
+                    AppendLog("> Deleted unused clip: " prevAbs)
+                }
+            } else {
+                AppendLog("> Skipped delete of external clip: " prevAbs)
+            }
+        }
+    }
+}
+        nextNamePath := BuildNextName(OutputInput)
+        GuiControl,, OutputInput, % nextNamePath
+        CheckAppendButton()
+        AppendLog("Done. Exit code: 0")
+        SetTimer, __Log_EnsureBottom, -1
+    } else {
+        AppendLog("Synthesis failed. Exit code: " exitCode)
+        SetTimer, __Log_EnsureBottom, -1
+    }
+Return
+StopSynthesis() {
+    global gProcess
+    StopTail()
+    if IsObject(gProcess) {
+        try gProcess.Terminate()
+        gProcess := ""
+    }
+    SetTimer, PumpOutput, Off
+    GuiControl, Enable, BtnGen
+    GuiControl, Disable, BtnCancel
+}
+PlayClip:
+    if (gLastWavPath = "" || !FileExist(gLastWavPath)) {
+        MsgBox, 48, Info, No generated WAV to play.
+        Return
+    }
+    if (!clipPlayer.opened) {
+        ClipPlayer_Load(gLastWavPath)
+    }
+    if (!clipPlayer.opened) {
+        MsgBox, 48, Info, Could not open the generated clip.
+        return
+    }
+    mode := clipPlayer.Mode()
+    if (mode = "playing") {
+        clipPlayer.Pause()
+        GuiControl,, BtnPlayClip, Play
+        clipIsPlaying := false
+    } else {
+        if (clipHoldPosMs >= 0) {
+            clipPlayer.Play(clipHoldPosMs)
+        } else {
+            clipPlayer.Play()
+        }
+        GuiControl,, BtnPlayClip, Pause
+        clipHoldPosMs := -1
+        clipIsPlaying := true
+    }
+Return
+StopPlay:
+    clipPlayer.Stop()
+    clipPlayer.Seek(0, true)
+    ClipPlayer_StopAndClose()
+    clipHoldPosMs := 0
+    progSetClip := true
+    SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekClip%
+    progSetClip := false
+    GuiControl,, LblPosClip, 00:00
+    GuiControl,, BtnPlayClip, Play
+    clipIsPlaying := false
+Return
+UploadClip:
+    if (gIsGenerating) {
+        MsgBox, 48, Info, Generation is running. Please wait or cancel before uploading a clip.
+        Return
+    }
+    startDir := LastGenPath
+    if (startDir = "" || startDir = "ERROR")
+        startDir := HiggsDir
+    FileSelectFile, chosen, , %startDir%, Select clip WAV..., WAV (*.wav)
+    if (chosen = "")
+        Return
+    if (!FileExist(chosen)) {
+        MsgBox, 48, Info, File not found.
+        Return
+    }
+    chosen := EnsureWavExt(chosen)
+    StopAudio()
+    ClipPlayer_StopAndClose()
+    gLastWavPath := chosen
+    IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+    ClipPlayer_Load(gLastWavPath)
+    GuiControl,, BtnPlayClip, Play
+    GuiControl, Enable, BtnAddVoice
+    GuiControl, Enable, BtnPlayClip
+    GuiControl, Enable, BtnStopPlay
+    GuiControl, Enable, SeekClip
+    CheckAppendButton()
+    SaveSettings()
+    UpdateClipControlsEnabled()
+Return
+EnforceProtocol() {
+    global gProcess, gExecPid, gMinimizeTries, gMinimizeMaxTries, gPreLaunchWnds
+    gMinimizeTries := 0
+    gExecPid := 0
+    if IsObject(gProcess) {
+        try gExecPid := gProcess.ProcessID
+    }
+    gPreLaunchWnds := TakeWindowSnapshot()
+    SetTimer, _EnforceProtocol, 50
+}
+_EnforceProtocol:
+{
+    global gProcess, gExecPid, gMinimizeTries, gMinimizeMaxTries, gPreLaunchWnds, MyGuiHwnd
+    if (gMinimizeTries >= gMinimizeMaxTries) {
+        SetTimer, _EnforceProtocol, Off
+        return
+    }
+    gMinimizeTries++
+    success := false
+    if (gExecPid) {
+        if (AttachConsoleMinimize(gExecPid))
+            success := true
+    }
+    if (!success) {
+        newHosts := FindNewHostWindows(gPreLaunchWnds)
+        for hwnd, _ in newHosts {
+            ShowMinNoActivate(hwnd)
+            success := true
+        }
+    }
+    if (!success && gExecPid) {
+        pid := gExecPid
+        Loop, 3
+        {
+            if (MinimizeByPid(pid)) {
+                success := true
+                break
+            }
+            ppid := GetParentPid(pid)
+            if (!ppid || ppid = pid)
+                break
+            pid := ppid
+        }
+    }
+    if (success && MyGuiHwnd) {
+        WinActivate, ahk_id %MyGuiHwnd%
+        if (gMinimizeTries > 2) {
+            SetTimer, _EnforceProtocol, Off
+        }
+    }
+    return
+}
+AttachConsoleMinimize(pid) {
+    if DllCall("AttachConsole", "UInt", pid) {
+        hwnd := DllCall("GetConsoleWindow", "Ptr")
+        if (hwnd) {
+            ShowMinNoActivate(hwnd)
+        }
+        DllCall("FreeConsole")
+        return hwnd ? true : false
+    }
+    return false
+}
+MinimizeByPid(pid) {
+    WinGet, list, List
+    did := false
+    Loop, %list% {
+        hwnd := list%A_Index%
+        WinGet, thisPid, PID, ahk_id %hwnd%
+        if (thisPid != pid)
+            continue
+        WinGetClass, wc, ahk_id %hwnd%
+        if IsHostClass(wc) {
+            ShowMinNoActivate(hwnd)
+            did := true
+        }
+    }
+    return did
+}
+_MinimizeConsoleMaybe:
+    global MyGuiHwnd, HiggsDir
+    DetectHiddenWindows, On
+    WinGet, list, List
+    Loop, %list% {
+        hwnd := list%A_Index%
+            if (hwnd = MyGuiHwnd)
+        continue
+    WinGetClass, wc, ahk_id %hwnd%
+    if (wc = "ConsoleWindowClass")
+        DllCall("ShowWindow", "Ptr", hwnd+0, "Int", 7)
+}
+return
+TakeWindowSnapshot() {
+    snap := {}
+    DetectHiddenWindows, On
+    WinGet, list, List
+    Loop, %list% {
+        hwnd := list%A_Index%
+        WinGetClass, wc, ahk_id %hwnd%
+        if IsHostClass(wc)
+            snap[hwnd] := 1
+    }
+    DetectHiddenWindows, Off
+    return snap
+}
+FindNewHostWindows(prev) {
+    now := {}
+    newOnes := {}
+    DetectHiddenWindows, On
+    WinGet, list, List
+    Loop, %list% {
+        hwnd := list%A_Index%
+        WinGetClass, wc, ahk_id %hwnd%
+        if !IsHostClass(wc)
+            continue
+        now[hwnd] := 1
+        if (!prev.HasKey(hwnd))
+            newOnes[hwnd] := 1
+    }
+    DetectHiddenWindows, Off
+    return newOnes
+}
+IsHostClass(wc) {
+    return (wc = "ConsoleWindowClass"
+         || wc = "CASCADIA_HOSTING_WINDOW_CLASS"
+         || wc = "CascadiaWindowClass"
+         || wc = "ApplicationFrameWindow")
+}
+ShowMinNoActivate(hwnd) {
+    DllCall("ShowWindow", "Ptr", hwnd+0, "Int", 7)
+}
+GetParentPid(pid) {
+    parent := 0
+    try {
+        wmi := ComObjGet("winmgmts:{impersonationLevel=impersonate}!\root\cimv2")
+        q := wmi.ExecQuery("SELECT ParentProcessId FROM Win32_Process WHERE ProcessId=" . pid)
+        for proc in q {
+            parent := proc.ParentProcessId
+            break
+        }
+    }
+    return parent
+}
+PlayAudio(path) {
+    global gIsPlaying
+    MCI_Send("close higgsaudio_audio")
+    q := """" path """"
+    MCI_Send("open " q " type waveaudio alias higgsaudio_audio")
+    MCI_Send("play higgsaudio_audio")
+    gIsPlaying := true
+}
+
+StopAudio() {
+    global gIsPlaying, gStreamAlias, gStreamAutoPlay, gStreamPlaying, gStreamStoppedByUser
+    MCI_Send("stop higgsaudio_audio")
+    MCI_Send("close higgsaudio_audio")
+    gIsPlaying := false
+    MCI_Send("stop " gStreamAlias)
+    MCI_Send("close " gStreamAlias)
+    gStreamPlaying := false
+    gStreamAutoPlay := false
+    gStreamStoppedByUser := true
+}
+UpdateClipControlsEnabled() {
+    global DeleteAfterAppend, gIsGenerating, gLastWavPath
+    if (gIsGenerating) {
+        GuiControl, Disable, BtnUploadClip
+    } else {
+        GuiControl, Enable, BtnUploadClip
+    }
+    enable := 1
+    if (gIsGenerating)
+        enable := 0
+    else if (gLastWavPath = "" || !FileExist(gLastWavPath))
+        enable := 0
+    if (enable) {
+        GuiControl, Enable, BtnAddVoice
+        GuiControl, Enable, BtnPlayClip
+        GuiControl, Enable, BtnStopPlay
+        GuiControl, Enable, SeekClip
+    } else {
+        GuiControl, Disable, BtnAddVoice
+        GuiControl, Disable, BtnPlayClip
+        GuiControl, Disable, BtnStopPlay
+        GuiControl, Disable, SeekClip
+    }
+}
+UpdateRefPlayButton() {
+    global gVoiceWavMap, refPlayer, refLoadedPath, hSeekRef, progSetRef
+    GuiControlGet, curSel,, VoiceWavDD
+    if (curSel = "" || curSel = "(No .wav found)") {
+        GuiControl, Disable, BtnRefPlay
+        GuiControl, Disable, SeekRef
+        GuiControl,, LblPosRef, 00:00
+        GuiControl,, LblDurRef, 00:00
+        RefPlayer_StopAndClose()
+        return
+    }
+    path := gVoiceWavMap.HasKey(curSel) ? gVoiceWavMap[curSel] : ""
+    if (path = "" || !FileExist(path)) {
+        GuiControl, Disable, BtnRefPlay
+        GuiControl, Disable, SeekRef
+        GuiControl,, LblPosRef, 00:00
+        GuiControl,, LblDurRef, 00:00
+        RefPlayer_StopAndClose()
+        return
+    }
+    if (refLoadedPath = "" || refLoadedPath != path) {
+        RefPlayer_Load(path)
+    }
+    GuiControl, Enable, BtnRefPlay
+    GuiControl, Enable, SeekRef
+}
+RefPlayToggle:
+    global gVoiceWavMap, refPlayer, refHoldPosMs, refIsPlaying
+    Gui, Submit, NoHide
+    GuiControlGet, curLabel,, VoiceWavDD
+    if (curLabel = "" || curLabel = "(No .wav found)")
+        return
+    path := gVoiceWavMap.HasKey(curLabel) ? gVoiceWavMap[curLabel] : ""
+    if (path = "" || !FileExist(path))
+        return
+    if (!refPlayer.opened) {
+        RefPlayer_Load(path)
+        if (!refPlayer.opened)
+            return
+    }
+    mode := refPlayer.Mode()
+    if (mode = "playing") {
+        refPlayer.Pause()
+        GuiControl,, BtnRefPlay, Play
+        refIsPlaying := false
+    } else {
+        if (refHoldPosMs >= 0) {
+            refPlayer.Play(refHoldPosMs)
+        } else {
+            refPlayer.Play()
+        }
+        GuiControl,, BtnRefPlay, Pause
+        refHoldPosMs := -1
+        refIsPlaying := true
+    }
+return
+RefPlayer_StopAndClose() {
+    global refPlayer, refIsPlaying, refHoldPosMs, refLoadedPath, progSetRef, hSeekRef
+    if (IsObject(refPlayer) && refPlayer.opened)
+        refPlayer.Close()
+    refIsPlaying := false
+    refHoldPosMs := -1
+    refLoadedPath := ""
+    if (hSeekRef) {
+        progSetRef := true
+        SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekRef%
+        progSetRef := false
+    }
+    GuiControl,, BtnRefPlay, Play
+}
+RefPlayer_Load(path) {
+    global refPlayer, refLoadedPath, hSeekRef, progSetRef, HiggsDir
+    if (SubStr(path, 2, 1) != ":" && SubStr(path, 1, 2) != "\\")
+        path := HiggsDir "\" EnsureWavExt(path)
+    if (!FileExist(path))
+        return
+    refPlayer.Close()
+    ok := refPlayer.Open(path)
+    if (ok) {
+        refLoadedPath := path
+        GuiControl,, LblDurRef, % FormatTime(refPlayer.GetLen())
+        GuiControl,, LblPosRef, 00:00
+        if (hSeekRef) {
+            r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+            SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekRef%
+            SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekRef%
+            SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekRef%
+            progSetRef := true
+            SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekRef%
+            progSetRef := false
+            DllCall("RedrawWindow", "Ptr", hSeekRef+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+        }
+        GuiControl,, BtnRefPlay, Play
+    }
+}
+__RefThumbPaintKick:
+    global hSeekRef, TBM_SETRANGE, TBM_SETPAGESIZE, TBM_SETTICFREQ, TBM_SETPOS, progSetRef
+    if (!hSeekRef)
+        return
+r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekRef%
+SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekRef%
+SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekRef%
+progSetRef := true
+SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekRef%
+progSetRef := false
+DllCall("RedrawWindow", "Ptr", hSeekRef+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+return
+RefTick:
+if (!refPlayer.opened)
+    return
+mode := refPlayer.Mode()
+pos  := refPlayer.GetPos()
+len  := refPlayer.GetLen()
+if (mode = "playing") {
+    if (!refIsPlaying) {
+        refIsPlaying := true
+        GuiControl,, BtnRefPlay, Pause
+    }
+    posToShow := pos
+    if (refHoldPosMs >= 0)
+        refHoldPosMs := -1
+} else {
+    if (refIsPlaying) {
+        refIsPlaying := false
+        GuiControl,, BtnRefPlay, Play
+    }
+    if (len > 0 && pos >= len - 1) {
+        refPlayer.Stop()
+        refPlayer.Seek(0, true)
+        progSetRef := true
+        SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekRef%
+        progSetRef := false
+        GuiControl,, LblPosRef, 00:00
+        return
+    } else {
+        if (refHoldPosMs >= 0)
+            posToShow := refHoldPosMs
+        else
+            posToShow := pos
+    }
+}
+if (len > 0) {
+    if (posToShow < 0)
+        posToShow := 0
+    if (posToShow >= len)
+        posToShow := len - 1
+    pct := Floor((posToShow/len)*1000)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetRef := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekRef%
+    progSetRef := false
+    curPosStr := FormatMiniTime(posToShow)
+    if (curPosStr != gRefLastPosStr) {
+        GuiControl,, LblPosRef, % curPosStr
+        gRefLastPosStr := curPosStr
+    }
+    curDurStr := FormatMiniTime(len)
+    if (curDurStr != gRefLastDurStr) {
+        GuiControl,, LblDurRef, % curDurStr
+        gRefLastDurStr := curDurStr
+    }
+}
+return
+MCI_Send(cmd) {
+    VarSetCapacity(buf, 260, 0)
+    DllCall("winmm\mciSendString", "Str", cmd, "Str", buf, "UInt", 260, "UInt", 0)
+    return buf
+}
+AppendLog(line) {
+    global gLogHwnd, gLogPinToBottom
+    Gui, 2:Default
+    GuiControlGet, cur, , LogOutput
+    if (cur = "")
+        new := line
+    else
+        new := cur "`r`n" line
+    if (StrLen(new) > 200000) {
+        new := SubStr(new, -180000)
+        p := InStr(new, "`r`n")
+        if (p > 0)
+            new := SubStr(new, p+2)
+    }
+    atBottom := IsLogAtBottom_Robust()
+    GuiControl,, LogOutput, %new%
+    if (atBottom && gLogPinToBottom && gLogHwnd) {
+        SetTimer, __Log_EnsureBottom, -1
+    }
+    Gui, 1:Default
+}
+__Log_EnsureBottom:
+    global gLogHwnd
+    if (!gLogHwnd)
+        return
+    SendMessage, 0x00B1, -1, -1,, ahk_id %gLogHwnd%
+    SendMessage, 0x00B7, 0, 0,, ahk_id %gLogHwnd%
+    PostMessage, 0x0115, 7, 0,, ahk_id %gLogHwnd%
+return
+Log_Clear() {
+    Gui, 2:Default
+    GuiControl,, LogOutput,
+    Gui, 1:Default
+}
+IsLogAtBottom_Robust() {
+    global gLogHwnd
+    if (!gLogHwnd)
+        return true
+    top := DllCall("SendMessage", "Ptr", gLogHwnd, "UInt", 0x00CE, "Ptr", 0, "Ptr", 0)
+    total := DllCall("SendMessage", "Ptr", gLogHwnd, "UInt", 0x00BA, "Ptr", 0, "Ptr", 0)
+    if (total < 1)
+        return true
+    VarSetCapacity(rc, 16, 0)
+    DllCall("SendMessage", "Ptr", gLogHwnd, "UInt", 0x00B2, "Ptr", 0, "Ptr", &rc)
+    rcTop    := NumGet(rc,  4, "Int")
+    rcBottom := NumGet(rc, 12, "Int")
+    clientH  := rcBottom - rcTop
+    if (clientH <= 0)
+        clientH := 1
+    hdc := DllCall("GetDC", "Ptr", gLogHwnd, "Ptr")
+    hFont := DllCall("SendMessage", "Ptr", gLogHwnd, "UInt", 0x0031, "Ptr", 0, "Ptr", 0, "Ptr")
+    old := 0
+    if (hFont)
+        old := DllCall("SelectObject", "Ptr", hdc, "Ptr", hFont, "Ptr")
+    VarSetCapacity(tm, 60, 0)
+    DllCall("GetTextMetrics", "Ptr", hdc, "Ptr", &tm)
+    if (old)
+        DllCall("SelectObject", "Ptr", hdc, "Ptr", old, "Ptr")
+    DllCall("ReleaseDC", "Ptr", gLogHwnd, "Ptr", hdc)
+    lineH := NumGet(tm, 0, "Int")
+    if (lineH <= 0)
+        lineH := 16
+    visible := Floor(clientH / lineH)
+    if (visible < 1)
+        visible := 1
+    return (top >= total - visible - 1)
+}
+OnAnyVScroll(wParam, lParam, msg, hwnd) {
+    global gLogHwnd, gLogPinToBottom
+    if (hwnd = gLogHwnd)
+        gLogPinToBottom := IsLogAtBottom_Robust()
+}
+OnAnyMouseWheel(wParam, lParam, msg, hwnd) {
+    global gLogHwnd, gLogPinToBottom
+    if (hwnd = gLogHwnd)
+        gLogPinToBottom := IsLogAtBottom_Robust()
+}
+TryExtractMetrics(line) {
+    global gLastWavPath
+    global iniFile
+    if RegExMatch(line, "i)Saving output to\s+(.+)$", m) && (AppendedLastFile != 1) {
+        path := Trim(m1)
+        if (SubStr(path, 1, 1) = """" && SubStr(path, 0) = """")
+            path := SubStr(path, 2, StrLen(path)-2)
+        if (!FileExist(path) && FileExist(path ".wav"))
+            path := path ".wav"
+        gLastWavPath := path
+        IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+        GuiControl, Enable, BtnAddVoice
+        GuiControl, Enable, BtnPlayClip
+        GuiControl, Enable, BtnStopPlay
+        GuiControl, Enable, BtnAppendMaster
+        GuiControl, Enable, BtnPrependMaster
+        AppendedLastFile := 0
+        return
+    }
+    if RegExMatch(line, "i)Saved final output:\s+(.+)$", n) && (AppendedLastFile != 1) {
+        path2 := Trim(n1)
+        if (SubStr(path2, 1, 1) = """" && SubStr(path2, 0) = """")
+            path2 := SubStr(path2, 2, StrLen(path2)-2)
+        if (!FileExist(path2) && FileExist(path2 ".wav"))
+            path2 := path2 ".wav"
+        gLastWavPath := path2
+        IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+        GuiControl, Enable, BtnAddVoice
+        GuiControl, Enable, BtnPlayClip
+        GuiControl, Enable, BtnStopPlay
+        GuiControl, Enable, BtnAppendMaster
+        GuiControl, Enable, BtnPrependMaster
+        return
+    }
+}
+
+Q(str) {
+    s := StrReplace(str, """", "\""")
+    return """" s """" 
+}
+FormatCommandForLog(cmd) {
+    s := cmd
+    s := StrReplace(s, " --", "`r`n--")
+    return s
+}
+ExecStart(cmd, workDir := "") {
+    shell := ComObjCreate("WScript.Shell")
+    if (workDir != "")
+        shell.CurrentDirectory := workDir
+    return shell.Exec(cmd)
+}
+SaveSettings() {
+    global gAddVoiceRoot
+    global gLastWavPath
+    global iniFile
+    global TextInput, OutputInput
+    global MinimizeConsole, ShowVerbose
+    global StreamMode, MasterPath
+    global gVoiceWavPaths, ProfileDD
+    global DeleteAfterAppend
+    global DeleteOnNewGen
+    global SeedInput, RefAudioInSystem
+    global gSelectedProfiles, gSelectedTranscriptSingle, gSelectedTranscripts
+    global ScenePromptInput, ExtraArgsEdit
+    global gSpeakerRoot
+    global SilencePadMs
+    global gLastAppendedPath
+    global VoiceWavDD
+    global gUndoReady, gUndoMasterPath, gUndoMasterBackupPath, gUndoClipPath, gUndoClipBackupPath, gUndoClipWasDeleted
+    global LastGenPath
+    global CleanUndoGarbage, HiggsDir
+    Gui, Submit, NoHide
+    IniWrite, %TextInput%,    %iniFile%, GUI, TextInput
+    IniWrite, %OutputInput%,  %iniFile%, GUI, OutputInput
+    IniWrite, %MasterPath%,   %iniFile%, GUI, MasterPath
+    swList := ""
+    for _, p in gVoiceWavPaths
+        swList .= (swList = "" ? p : "|" p)
+    IniWrite, %swList%, %iniFile%, GUI, VoiceWavList
+    lastProfile := ProfileDD
+    IniWrite, %lastProfile%, %iniFile%, GUI, LastProfile
+    IniWrite, %SeedInput%,        %iniFile%, GUI, Seed
+    chk := (RefAudioInSystem = 1) ? "1" : "0"
+    IniWrite, %chk%,              %iniFile%, GUI, RefAudioInSystem
+    IniWrite, %gSelectedPersonality%, %iniFile%, GUI, ProfSel
+    IniWrite, %gSelectedTranscriptSingle%, %iniFile%, GUI, TranscriptSingle
+    tm := ""
+    for _, tp in gSelectedTranscripts
+        tm .= (tm = "" ? tp : "|" tp)
+    IniWrite, %tm%,               %iniFile%, GUI, TranscriptMulti
+    IniWrite, %ScenePromptInput%, %iniFile%, GUI, ScenePromptInput
+    IniWrite, %ExtraArgsEdit%, %iniFile%, GUI, ExtraArgsEdit
+    minVal := (MinimizeConsole = 1) ? "1" : "0"
+    verbVal := (ShowVerbose = 1) ? "1" : "0"
+    streamVal := (StreamMode = 1) ? "1" : "0"
+    delVal := (DeleteAfterAppend = 1) ? "1" : "0"
+    delOnGenVal := (DeleteOnNewGen = 1) ? "1" : "0"
+    IniWrite, %minVal%, %iniFile%, GUI, MinimizeConsole
+    IniWrite, %verbVal%, %iniFile%, GUI, ShowVerbose
+    IniWrite, %streamVal%, %iniFile%, GUI, StreamMode
+    IniWrite, %delVal%, %iniFile%, GUI, DeleteAfterAppend
+    IniWrite, %delOnGenVal%, %iniFile%, GUI, DeleteOnNewGen
+    cleanVal := (CleanUndoGarbage = 1) ? "1" : "0"
+    IniWrite, %cleanVal%, %iniFile%, GUI, CleanUndoGarbage
+    IniWrite, %ScenePromptInput%, %iniFile%, GUI, ScenePromptInput
+    IniWrite, %gSpeakerRoot%, %iniFile%, GUI, VoiceRoot
+    IniWrite, %gAddVoiceRoot%, %iniFile%, GUI, AddVoiceRoot
+    IniWrite, %SilencePadMs%, %iniFile%, GUI, SilencePadMs
+    IniWrite, %gLastWavPath%, %iniFile%, GUI, gLastWavPath
+    IniWrite, %gLastAppendedPath%, %iniFile%, GUI, LastAppendedPath
+    IniWrite, %VoiceWavDD%, %iniFile%, GUI, VoiceWavSel
+    IniWrite, %gUndoReady%, %iniFile%, GUI, UndoReady
+    IniWrite, %gUndoMasterPath%, %iniFile%, GUI, UndoMasterPath
+    IniWrite, %gUndoMasterBackupPath%, %iniFile%, GUI, UndoMasterBackup
+    IniWrite, %gUndoClipPath%, %iniFile%, GUI, UndoClipPath
+    IniWrite, %gUndoClipBackupPath%, %iniFile%, GUI, UndoClipBackup
+    IniWrite, %gUndoClipWasDeleted%, %iniFile%, GUI, UndoClipWasDeleted
+    IniWrite, %LastGenPath%, %iniFile%, GUI, LastGenPath
+    if (CleanUndoGarbage = 1)
+    CleanupUndoBackups()
+}
+HexDump(s) {
+    hex := ""
+    Loop, Parse, s
+    {
+        c := Asc(A_LoopField)
+        h := Format("{:02X}", c)
+        if (A_Index = 1)
+            hex := h
+        else
+            hex := hex " " h
+    }
+    return hex
+}
+ListWavs(dir, hint := "") {
+    if (!InStr(FileExist(dir), "D"))
+        return "! Directory does not exist: " dir
+    out := "> .wav files in " dir ":"
+    hintL := ""
+    if (hint != "") {
+        StringLower, hintL, hint
+        out .= "`n> Filter (contains): [" hintL "]"
+    }
+    count := 0
+    Loop, Files, % dir "\*.wav", F
+    {
+        file := A_LoopFileName
+        fileNoExt := SubStr(file, 1, StrLen(file) - 4)
+        fileL := ""
+        StringLower, fileL, fileNoExt
+        if (hintL = "" || InStr(fileL, hintL)) {
+            out .= "`n  - " file
+            count++
+            if (count >= 30) {
+                out .= "`n  ... (truncated)"
+                break
+            }
+        }
+    }
+    if (count = 0)
+        out .= "`n  (none found)"
+    return out
+}
+StreamEnqueue(path) {
+    global gStreamQueue
+    gStreamQueue.Push(path)
+}
+StreamReset() {
+    global gStreamQueue, gStreamAutoPlay, gStreamPlaying, gStreamPumpOn
+    gStreamQueue := []
+    gStreamAutoPlay := false
+    gStreamPlaying := false
+    gStreamPumpOn := false
+}
+_StreamPlayPump:
+    global gStreamQueue, gStreamAutoPlay, gStreamPlaying, gStreamAlias, gStreamStoppedByUser
+    if (!gStreamAutoPlay || gStreamStoppedByUser)
+        return
+    if (gStreamPlaying)
+        return
+    if (gStreamQueue.Length() < 1)
+        return
+    cpath := gStreamQueue.RemoveAt(1)
+    if (!FileExist(cpath))
+        return
+    MCI_Send("close " gStreamAlias)
+    q := """" cpath """"
+    MCI_Send("open " q " type waveaudio alias " gStreamAlias)
+    MCI_Send("play " gStreamAlias)
+    gStreamPlaying := true
+    SetTimer, _StreamPollDone, 50
+return
+_StreamPollDone:
+    global gStreamAlias, gStreamPlaying
+    st := MCI_Send("status " gStreamAlias " mode")
+    if (st = "stopped") {
+        gStreamPlaying := false
+    }
+return
+OptionsOpen:
+    global MyGuiHwnd, MinimizeConsole, ShowVerbose, StreamMode, RefAudioInSystem
+    global gAddVoiceRoot
+    global CleanUndoGarbage
+    shownRoot := gAddVoiceRoot
+    if (shownRoot = "")
+        shownRoot := HiggsDir "\examples\voice_prompts"
+    SplitPath, shownRoot, , , , folderName
+    Gui, 3:Destroy
+    Gui, 3:New, +Owner%MyGuiHwnd% -MinimizeBox -MaximizeBox
+    Gui, 3:Default
+    Gui, 3:Font, s10, Segoe UI
+    Gui, 3:Margin, 10, 10
+    Gui, 3:Add, Text, xm, Runtime options:
+    Gui, 3:Add, Checkbox, xm w240 vMinimizeConsole, Minimize console on launch
+    Gui, 3:Add, Checkbox, xm w240 vShowVerbose, Show verbose lines
+    Gui, 3:Add, Checkbox, xm w240 vStreamMode, Stream mode
+    Gui, 3:Add, Checkbox, xm w240 vRefAudioInSystem, Voice Audio In System Message
+    Gui, 3:Add, Checkbox, xm w240 vCleanUndoGarbage, Clean old undo backups on save
+    Gui, 3:Add, Text, xm w240 vAddVoiceRootLbl, Add Voice folder: %folderName%
+    Gui, 3:Add, Button, xm w120 gOptionsSetAddVoiceRoot, Set Voice Folder
+    GuiControl, 3:, MinimizeConsole, %MinimizeConsole%
+    GuiControl, 3:, ShowVerbose, %ShowVerbose%
+    GuiControl, 3:, StreamMode, %StreamMode%
+    GuiControl, 3:, RefAudioInSystem, %RefAudioInSystem%
+    GuiControl, 3:, CleanUndoGarbage, %CleanUndoGarbage%
+    Gui, 3:Add, Button, xm w80 y+15 gOptionsSave, Save
+    Gui, 3:Show, AutoSize Center, Options
+return
+OptionsSetAddVoiceRoot:
+    startDir := gAddVoiceRoot
+    if (startDir = "" || !InStr(FileExist(startDir), "D")) {
+        def := HiggsDir "\examples\voice_prompts"
+        if (InStr(FileExist(def), "D"))
+            startDir := def
+        else
+            startDir := A_ScriptDir
+    }
+    FileSelectFolder, chosen, *%startDir%, 3, Select folder to save new voices
+    if (ErrorLevel || chosen = "")
+        return
+    gAddVoiceRoot := chosen
+    IniWrite, %gAddVoiceRoot%, %iniFile%, GUI, AddVoiceRoot
+    SplitPath, gAddVoiceRoot, , , , folderName
+    GuiControl, 3:, AddVoiceRootLbl, Add Voice folder: %folderName%
+return
+OptionsSave:
+    global MinimizeConsole, ShowVerbose, StreamMode
+    global CleanUndoGarbage
+    Gui, 3:Submit, NoHide
+    Gui, 3:Hide
+    SaveSettings()
+return
+PrepareRefAudioForHiggs(originalRef) {
+    global HiggsDir
+    ref := Trim(originalRef)
+    if (ref = "")
+        return ""
+    if !(InStr(ref, "\") || InStr(ref, "/") || SubStr(ref,2,1) = ":") {
+        if (SubStr(ref, -3) = ".wav")
+            ref := SubStr(ref, 1, StrLen(ref)-4)
+        return ref
+    }
+    p := ref
+    if (SubStr(p,2,1) != ":" && SubStr(p,1,2) != "\\") {
+        p := HiggsDir "\" p
+    }
+    p := EnsureWavExt(p)
+    StringLower, pLower, p
+    GenOutDir := HiggsDir "\examples\out\"
+    StringLower, exLower, GenOutDir
+    if (InStr(pLower, exLower)) {
+        SplitPath, p, name, dir, ext, name_no_ext, drive
+        return name_no_ext
+    }
+    destDir := HiggsDir "\examples\voice_prompts"
+    if !InStr(FileExist(destDir), "D")
+        FileCreateDir, %destDir%
+    SplitPath, p, name, dir, ext, name_no_ext, drive
+    safeName := RegExReplace(name_no_ext, "[^\w\-]", "_")
+    destName := "user_" A_TickCount "_" safeName ".wav"
+    dest := destDir "\" destName
+    FileCopy, %p%, %dest%, 0
+    if (ErrorLevel) {
+        AppendLog("! Failed to copy ref audio to examples folder: " p " -> " dest)
+        return name_no_ext
+    }
+    SplitPath, dest, dname, ddir, dext, dname_no_ext, ddrive
+    srcTxt := EnsureTxtExt(p)
+    if (FileExist(srcTxt)) {
+        destTxt := ddir "\" dname_no_ext ".txt"
+        if (!FileExist(destTxt)) {
+            FileCopy, %srcTxt%, %destTxt%, 0
+        }
+    }
+    return dname_no_ext
+}
+EnsureWavExt(path) {
+    if (path = "")
+        return path
+    SplitPath, path, name, dir, ext, name_no_ext, drive
+    if (ext = "" || ext != "wav") {
+        if (dir != "")
+            return dir "\" name_no_ext ".wav"
+        else
+            return name_no_ext ".wav"
+    }
+    return path
+}
+GetTxtPathForWav(wavPath) {
+    return EnsureTxtExt(wavPath)
+}
+
+HasTranscript(wavPath, ByRef txtPath := "") {
+    txtPath := GetTxtPathForWav(wavPath)
+    if (txtPath = "")
+        return 0
+    return FileExist(txtPath) ? 1 : 0
+}
+
+EnsureTranscriptForWav(wavPath) {
+    global TextInput, gLastTranscriptText
+    if (HasTranscript(wavPath, tpath))
+        return 1
+    MsgBox, 4, Missing transcript, No matching .txt was found for:`n%wavPath%`n`nCreate one now?
+    IfMsgBox, No
+        return 0
+    defTxt := ""
+    if (Trim(gLastTranscriptText) != "")
+        defTxt := gLastTranscriptText
+    else
+        defTxt := TextInput
+    InputBox, tcontent, Create Transcript, `nEnter transcript text for this voice:`n, , 420, 150, , , , , %defTxt%
+    if (ErrorLevel)
+        return 0
+    FileDelete, %tpath%
+    FileAppend, %tcontent%, %tpath%
+    return FileExist(tpath) ? 1 : 0
+}
+ParseBaseDigits(ByRef fullName, ByRef baseNoDigits, ByRef num) {
+    SplitPath, fullName, , , , nameNoExt
+    f := Trim(nameNoExt)
+    if RegExMatch(f, "^\d+$") {
+        baseNoDigits := ""
+        num := f + 0
+        return
+    }
+    if RegExMatch(f, "^(.*?)(\d+)$", m) {
+        baseNoDigits := m1
+        num := m2 + 0
+        return
+    }
+    baseNoDigits := f
+    num := 0
+}
+BuildNextName(prevPathText) {
+    SplitPath, prevPathText, name, dir
+    ParseBaseDigits(name, baseNoDigits, n)
+    nextN := (n >= 1) ? (n + 1) : 2
+    nextName := baseNoDigits . nextN
+    return (dir != "" ? dir "\" : "") . nextName
+}
+CheckAppendButton() {
+    global MasterPath, gLastWavPath
+    if (MasterPath != "" && gLastWavPath != "") {
+        GuiControl, Enable, BtnAppendMaster
+        GuiControl, Enable, BtnPrependMaster
+    } else {
+        GuiControl, Disable, BtnAppendMaster
+        GuiControl, Disable, BtnPrependMaster
+    }
+}
+UpdateUndoButton() {
+    if (UndoStack_Size() > 0)
+        GuiControl, Enable, BtnUndoAppend
+    else
+        GuiControl, Disable, BtnUndoAppend
+}
+ClearUndoState() {
+    global gUndoReady, gUndoMasterPath, gUndoMasterBackupPath, gUndoClipPath, gUndoClipBackupPath, gUndoClipWasDeleted, iniFile
+    gUndoReady := 0
+    gUndoMasterPath := ""
+    gUndoMasterBackupPath := ""
+    gUndoClipPath := ""
+    gUndoClipBackupPath := ""
+    gUndoClipWasDeleted := 0
+    IniWrite, %gUndoReady%, %iniFile%, GUI, UndoReady
+    IniWrite, %gUndoMasterPath%, %iniFile%, GUI, UndoMasterPath
+    IniWrite, %gUndoMasterBackupPath%, %iniFile%, GUI, UndoMasterBackup
+    IniWrite, %gUndoClipPath%, %iniFile%, GUI, UndoClipPath
+    IniWrite, %gUndoClipBackupPath%, %iniFile%, GUI, UndoClipBackup
+    IniWrite, %gUndoClipWasDeleted%, %iniFile%, GUI, UndoClipWasDeleted
+    UpdateUndoButton()
+}
+GetFileSize(path) {
+    if !FileExist(path)
+        return -1
+    f := FileOpen(path, "r")
+    if !IsObject(f)
+        return -1
+    f.Seek(0, 2)
+    sz := f.Pos
+    f.Close()
+    return sz
+}
+EvenPadWrite(f, byteCount) {
+    if (Mod(byteCount, 2) = 1) {
+        f.RawWrite(Chr(0), 1)
+        return byteCount + 1
+    }
+    return byteCount
+}
+WritePcmHeader(f, sampleRate, channels := 1, bitsPerSample := 16, dataSize := 0) {
+    bytesPerSample := (bitsPerSample // 8)
+    blockAlign := channels * bytesPerSample
+    byteRate   := sampleRate * blockAlign
+    f.Write("RIFF")
+    f.WriteUInt(36 + dataSize)
+    f.Write("WAVE")
+    f.Write("fmt ")
+    f.WriteUInt(16)
+    f.WriteUShort(1)
+    f.WriteUShort(channels)
+    f.WriteUInt(sampleRate)
+    f.WriteUInt(byteRate)
+    f.WriteUShort(blockAlign)
+    f.WriteUShort(bitsPerSample)
+    f.Write("data")
+    f.WriteUInt(dataSize)
+}
+WavRebuildAppend(masterPath, m_fmt, m_data_off, m_data_size, clipPath, c_fmt, c_data_off, c_data_size, ByRef err := "", padMs := 0) {
+    tmp := masterPath . ".tmp_appending"
+    fm := FileOpen(masterPath, "r")
+    if !IsObject(fm) {
+        err := "Cannot reopen master for rebuild"
+        return false
+    }
+    fc := FileOpen(clipPath, "r")
+    if !IsObject(fc) {
+        fm.Close()
+        err := "Cannot open clip for rebuild"
+        return false
+    }
+    fn := FileOpen(tmp, "w")
+    if !IsObject(fn) {
+        fm.Close()
+        fc.Close()
+        err := "Cannot create temp master"
+        return false
+    }
+    blockAlign := m_fmt.channels * (m_fmt.bitsPerSample // 8)
+    if (blockAlign < 1)
+        blockAlign := 2
+    sr := m_fmt.sampleRate + 0
+    if (sr < 1)
+        sr := 22050
+    pms := padMs + 0
+    if (pms < 0)
+        pms := 0
+    padSamples := Floor((pms / 1000.0) * sr)
+    padBytes := padSamples * blockAlign
+    combinedSize := m_data_size + padBytes + c_data_size
+    WritePcmHeader(fn, m_fmt.sampleRate, m_fmt.channels, m_fmt.bitsPerSample, combinedSize)
+    fm.Pos := m_data_off + 8
+    fc.Pos := c_data_off + 8
+    bufSize := 262144
+    VarSetCapacity(buf, bufSize, 0)
+    remaining := m_data_size
+    while (remaining > 0) {
+        toRead := (remaining < bufSize ? remaining : bufSize)
+        bytesRead := fm.RawRead(buf, toRead)
+        if (bytesRead <= 0) {
+            fm.Close()
+            fc.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to read master's data during rebuild"
+            return false
+        }
+        bytesW := fn.RawWrite(buf, bytesRead)
+        if (bytesW != bytesRead) {
+            fm.Close()
+            fc.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to write master data to temp"
+            return false
+        }
+        remaining -= bytesRead
+    }
+    if (padBytes > 0) {
+        zChunk := 262144
+        VarSetCapacity(zbuf, zChunk, 0)
+        remPad := padBytes
+        while (remPad > 0) {
+            w := (remPad < zChunk ? remPad : zChunk)
+            w2 := fn.RawWrite(zbuf, w)
+            if (w2 != w) {
+                fm.Close()
+                fc.Close()
+                fn.Close()
+                FileDelete, %tmp%
+                err := "Failed to write silence pad"
+                return false
+            }
+            remPad -= w
+        }
+    }
+    remaining2 := c_data_size
+    while (remaining2 > 0) {
+        toRead2 := (remaining2 < bufSize ? remaining2 : bufSize)
+        bytesRead2 := fc.RawRead(buf, toRead2)
+        if (bytesRead2 <= 0) {
+            fm.Close()
+            fc.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to read clip data during rebuild"
+            return false
+        }
+        bytesW2 := fn.RawWrite(buf, bytesRead2)
+        if (bytesW2 != bytesRead2) {
+            fm.Close()
+            fc.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to write clip data to temp"
+            return false
+        }
+        remaining2 -= bytesRead2
+    }
+    combinedSize := EvenPadWrite(fn, combinedSize)
+    fn.Seek(0, 2)
+    total := fn.Pos
+    riffSize := total - 8
+    fn.Pos := 4
+    fn.WriteUInt(riffSize)
+    fn.Pos := 40
+    fn.WriteUInt(combinedSize)
+    fm.Close()
+    fc.Close()
+    fn.Close()
+    FileMove, %tmp%, %masterPath%, 1
+    if (ErrorLevel) {
+        FileDelete, %tmp%
+        err := "Failed to replace master with rebuilt file"
+        return false
+    }
+    return true
+}
+
+WavAppend(masterPath, clipPath, ByRef err := "", padMs := 0) {
+    masterPath := EnsureWavExt(masterPath)
+    clipPath   := EnsureWavExt(clipPath)
+    if (!FileExist(clipPath)) {
+        err := "Clip not found: " clipPath
+        return false
+    }
+    mExists := FileExist(masterPath)
+    if (!mExists) {
+        FileCopy, %clipPath%, %masterPath%, 1
+        if (ErrorLevel) {
+            err := "Failed to create new master from clip"
+            return false
+        }
+        AppendLog("> Master created from clip (no prior file).")
+        return true
+    }
+    if (!WavReadInfo(clipPath, c_fmt, c_data_off, c_data_size, c_extra)) {
+        err := "Invalid clip WAV structure"
+        return false
+    }
+    if (!WavReadInfo(masterPath, m_fmt, m_data_off, m_data_size, m_extra)) {
+        err := "Invalid master WAV structure"
+        return false
+    }
+    if (c_fmt.audioFormat != 1 || m_fmt.audioFormat != 1) {
+        err := "Only PCM WAVs are supported"
+        return false
+    }
+    if (c_fmt.channels != 1 || m_fmt.channels != 1) {
+        err := "Channels must match and be mono (1)"
+        return false
+    }
+    if (c_fmt.bitsPerSample != 16 || m_fmt.bitsPerSample != 16) {
+        err := "Bit depth must be 16-bit PCM"
+        return false
+    }
+    if (c_fmt.sampleRate != m_fmt.sampleRate) {
+        err := "Sample rate mismatch (master " m_fmt.sampleRate " vs clip " c_fmt.sampleRate ")"
+        return false
+    }
+    before := GetFileSize(masterPath)
+    AppendLog("> Master before size: " before " bytes, data=" m_data_size " bytes")
+    hasTrailing := (m_extra.afterDataOffset > (m_data_off + 8 + m_data_size))
+    if (m_extra.afterDataOffset > 0)
+        hasTrailing := true
+    if (hasTrailing) {
+        AppendLog("! Master has chunks after 'data' — using rebuild append.")
+        ok := WavRebuildAppend(masterPath, m_fmt, m_data_off, m_data_size, clipPath, c_fmt, c_data_off, c_data_size, err2, padMs)
+        if (!ok) {
+            err := err2
+            return false
+        }
+        after := GetFileSize(masterPath)
+        AppendLog("> Master after size: " after " bytes (rebuilt)")
+        return true
+    }
+    fClip := FileOpen(clipPath, "r")
+    if !IsObject(fClip) {
+        err := "Cannot open clip for read"
+        return false
+    }
+    fMaster := FileOpen(masterPath, "rw")
+    if !IsObject(fMaster) {
+        fClip.Close()
+        err := "Cannot open master for write"
+        return false
+    }
+    dataEnd := m_data_off + 8 + m_data_size
+    fMaster.Pos := dataEnd
+    blockAlign := m_fmt.channels * (m_fmt.bitsPerSample // 8)
+    if (blockAlign < 1)
+        blockAlign := 2
+    sr := m_fmt.sampleRate + 0
+    if (sr < 1)
+        sr := 22050
+    pms := padMs + 0
+    if (pms < 0)
+        pms := 0
+    padSamples := Floor((pms / 1000.0) * sr)
+    padBytes := padSamples * blockAlign
+    if (padBytes > 0) {
+        zChunk := 262144
+        VarSetCapacity(zbuf, zChunk, 0)
+        remPad := padBytes
+        while (remPad > 0) {
+            w := (remPad < zChunk ? remPad : zChunk)
+            w2 := fMaster.RawWrite(zbuf, w)
+            if (w2 != w) {
+                fClip.Close()
+                fMaster.Close()
+                err := "Failed to write silence pad"
+                return false
+            }
+            remPad -= w
+        }
+    }
+    fClip.Pos := c_data_off + 8
+    bufSize := 262144
+    VarSetCapacity(buf, bufSize, 0)
+    remaining := c_data_size
+    while (remaining > 0) {
+        toRead := (remaining < bufSize ? remaining : bufSize)
+        bytesRead := fClip.RawRead(buf, toRead)
+        if (bytesRead <= 0) {
+            fClip.Close()
+            fMaster.Close()
+            err := "Failed to read clip PCM bytes"
+            return false
+        }
+        bytesW := fMaster.RawWrite(buf, bytesRead)
+        if (bytesW != bytesRead) {
+            fClip.Close()
+            fMaster.Close()
+            err := "Failed to append PCM bytes to master"
+            return false
+        }
+        remaining -= bytesRead
+    }
+    fClip.Close()
+    c_data_size := EvenPadWrite(fMaster, c_data_size)
+    newDataSize := m_data_size + padBytes + c_data_size
+    fMaster.Pos := m_data_off + 4
+    fMaster.WriteUInt(newDataSize)
+    fMaster.Seek(0, 2)
+    total := fMaster.Pos
+    riffSize := total - 8
+    fMaster.Pos := 4
+    fMaster.WriteUInt(riffSize)
+    fMaster.Close()
+    after := GetFileSize(masterPath)
+    AppendLog("> Master after size: " after " bytes (in-place)")
+    return true
+}
+WavPrepend(masterPath, clipPath, ByRef err := "", padMs := 0) {
+    masterPath := EnsureWavExt(masterPath)
+    clipPath   := EnsureWavExt(clipPath)
+    if (!FileExist(clipPath)) {
+        err := "Clip not found: " clipPath
+        return false
+    }
+    mExists := FileExist(masterPath)
+    if (!mExists) {
+        FileCopy, %clipPath%, %masterPath%, 1
+        if (ErrorLevel) {
+            err := "Failed to create new master from clip"
+            return false
+        }
+        AppendLog("> Master created from clip (no prior file).")
+        return true
+    }
+    if (!WavReadInfo(clipPath, c_fmt, c_data_off, c_data_size, c_extra)) {
+        err := "Invalid clip WAV structure"
+        return false
+    }
+    if (!WavReadInfo(masterPath, m_fmt, m_data_off, m_data_size, m_extra)) {
+        err := "Invalid master WAV structure"
+        return false
+    }
+    if (c_fmt.audioFormat != 1 || m_fmt.audioFormat != 1) {
+        err := "Only PCM WAVs are supported"
+        return false
+    }
+    if (c_fmt.channels != 1 || m_fmt.channels != 1) {
+        err := "Channels must match and be mono (1)"
+        return false
+    }
+    if (c_fmt.bitsPerSample != 16 || m_fmt.bitsPerSample != 16) {
+        err := "Bit depth must be 16-bit PCM"
+        return false
+    }
+    if (c_fmt.sampleRate != m_fmt.sampleRate) {
+        err := "Sample rate mismatch (master " m_fmt.sampleRate " vs clip " c_fmt.sampleRate ")"
+        return false
+    }
+    sr := m_fmt.sampleRate + 0
+    if (sr < 1)
+        sr := 22050
+    blockAlign := m_fmt.channels * (m_fmt.bitsPerSample // 8)
+    if (blockAlign < 1)
+        blockAlign := 2
+    pms := padMs + 0
+    if (pms < 0)
+        pms := 0
+    padSamples := Floor((pms / 1000.0) * sr)
+    padBytes := padSamples * blockAlign
+    tmp := masterPath ".tmp_prepending"
+    fc := FileOpen(clipPath, "r")
+    if !IsObject(fc) {
+        err := "Cannot open clip for read"
+        return false
+    }
+    fm := FileOpen(masterPath, "r")
+    if !IsObject(fm) {
+        fc.Close()
+        err := "Cannot open master for read"
+        return false
+    }
+    fn := FileOpen(tmp, "w")
+    if !IsObject(fn) {
+        fc.Close()
+        fm.Close()
+        err := "Cannot create temp master"
+        return false
+    }
+    combinedSize := c_data_size + padBytes + m_data_size
+    WritePcmHeader(fn, m_fmt.sampleRate, m_fmt.channels, m_fmt.bitsPerSample, combinedSize)
+    fc.Pos := c_data_off + 8
+    bufSize := 262144
+    VarSetCapacity(buf, bufSize, 0)
+    remainingC := c_data_size
+    while (remainingC > 0) {
+        toReadC := (remainingC < bufSize ? remainingC : bufSize)
+        bytesReadC := fc.RawRead(buf, toReadC)
+        if (bytesReadC <= 0) {
+            fc.Close()
+            fm.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to read clip PCM bytes"
+            return false
+        }
+        bytesWc := fn.RawWrite(buf, bytesReadC)
+        if (bytesWc != bytesReadC) {
+            fc.Close()
+            fm.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to write clip data to temp"
+            return false
+        }
+        remainingC -= bytesReadC
+    }
+    if (padBytes > 0) {
+        zChunk := 262144
+        VarSetCapacity(zbuf, zChunk, 0)
+        remPad := padBytes
+        while (remPad > 0) {
+            w := (remPad < zChunk ? remPad : zChunk)
+            w2 := fn.RawWrite(zbuf, w)
+            if (w2 != w) {
+                fc.Close()
+                fm.Close()
+                fn.Close()
+                FileDelete, %tmp%
+                err := "Failed to write silence pad"
+                return false
+            }
+            remPad -= w
+        }
+    }
+    fm.Pos := m_data_off + 8
+    remainingM := m_data_size
+    while (remainingM > 0) {
+        toReadM := (remainingM < bufSize ? remainingM : bufSize)
+        bytesReadM := fm.RawRead(buf, toReadM)
+        if (bytesReadM <= 0) {
+            fc.Close()
+            fm.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to read master PCM bytes"
+            return false
+        }
+        bytesWm := fn.RawWrite(buf, bytesReadM)
+        if (bytesWm != bytesReadM) {
+            fc.Close()
+            fm.Close()
+            fn.Close()
+            FileDelete, %tmp%
+            err := "Failed to write master data to temp"
+            return false
+        }
+        remainingM -= bytesReadM
+    }
+    combinedSize := EvenPadWrite(fn, combinedSize)
+    fn.Seek(0, 2)
+    total := fn.Pos
+    riffSize := total - 8
+    fn.Pos := 4
+    fn.WriteUInt(riffSize)
+    fn.Pos := 40
+    fn.WriteUInt(combinedSize)
+    fc.Close()
+    fm.Close()
+    fn.Close()
+    FileMove, %tmp%, %masterPath%, 1
+    if (ErrorLevel) {
+        FileDelete, %tmp%
+        err := "Failed to replace master with rebuilt file"
+        return false
+    }
+    return true
+}
+PrependTranscriptToMaster(masterPath) {
+    global gLastTranscriptText, gLastRefAudText, gLastSeed
+    SplitPath, masterPath, name, dir, ext, name_no_ext
+    mtxt := dir "\" name_no_ext ".txt"
+    ref := gLastRefAudText
+    if (Trim(ref) = "")
+        ref := "default"
+    seed := gLastSeed
+    txt := gLastTranscriptText
+    txt := Trim(txt, " `t`r`n")
+    if (txt = "") {
+        line := "(Unknown)"
+    } else {
+        StringReplace, txt, txt, `r`n, %A_Space%, All
+        StringReplace, txt, txt, `r, %A_Space%, All
+        StringReplace, txt, txt, `n, %A_Space%, All
+        line := txt "(" ref "-" seed ")"
+    }
+    if FileExist(mtxt) {
+        FileRead, old, %mtxt%
+        FileDelete, %mtxt%
+        FileAppend, % line, %mtxt%
+        if (Trim(old) != "")
+            FileAppend, `r`n%old%, %mtxt%
+    } else {
+        FileAppend, % line, %mtxt%
+    }
+}
+AppendTranscriptToMaster(masterPath) {
+    global gLastTranscriptText, gLastRefAudText, gLastSeed
+    SplitPath, masterPath, name, dir, ext, name_no_ext
+    mtxt := dir "\" name_no_ext ".txt"
+    ref := gLastRefAudText
+    if (Trim(ref) = "")
+        ref := "default"
+    seed := gLastSeed
+    txt := gLastTranscriptText
+    txt := Trim(txt, " `t`r`n")
+    if (txt = "") {
+        line := "(Unknown)"
+    } else {
+        StringReplace, txt, txt, `r`n, %A_Space%, All
+        StringReplace, txt, txt, `r, %A_Space%, All
+        StringReplace, txt, txt, `n, %A_Space%, All
+        line := txt "(" ref "-" seed ")"
+    }
+    exist := FileExist(mtxt)
+    delim := ""
+    if (exist)
+        delim := "`r`n"
+    FileAppend, % delim . line, %mtxt%
+}
+
+WavReadInfo(path, ByRef c_fmt, ByRef dataOff, ByRef dataSize, ByRef extra) {
+    f := FileOpen(path, "r")
+    if (!IsObject(f)) {
+        return false
+    }
+    c_fmt := {}
+    extra := { afterDataOffset: 0 }
+    if (f.Read(4) != "RIFF") {
+        f.Close()
+        return false
+    }
+    riffSize := f.ReadUInt()
+    if (f.Read(4) != "WAVE") {
+        f.Close()
+        return false
+    }
+    fmtFound := false
+    dataFound := false
+    lastChunkEnd := 12
+    while (!f.AtEOF) {
+        chunkId := f.Read(4)
+        if (StrLen(chunkId) < 4) {
+            break
+        }
+        chunkSize := f.ReadUInt()
+        chunkStart := f.Pos
+        chunkEnd := chunkStart + chunkSize
+        if (chunkId = "fmt ") {
+            fmtFound := true
+            c_fmt.audioFormat   := f.ReadUShort()
+            c_fmt.channels      := f.ReadUShort()
+            c_fmt.sampleRate    := f.ReadUInt()
+            c_fmt.byteRate      := f.ReadUInt()
+            c_fmt.blockAlign    := f.ReadUShort()
+            c_fmt.bitsPerSample := f.ReadUShort()
+            f.Pos := chunkEnd
+        } else if (chunkId = "data") {
+            dataFound := true
+            dataOff   := chunkStart - 8
+            dataSize  := chunkSize
+            f.Pos     := chunkEnd
+        } else {
+            f.Pos := chunkEnd
+        }
+        if (Mod(chunkSize, 2) = 1) {
+            f.Seek(1, 1)
+        }
+        lastChunkEnd := f.Pos
+    }
+    f.Close()
+    if (!fmtFound || !dataFound) {
+        return false
+    }
+    if (lastChunkEnd > (dataOff + 8 + dataSize)) {
+        extra.afterDataOffset := lastChunkEnd
+    }
+    return true
+}
+BuildVoiceWavOptions() {
+    global gSpeakerRoot, gVoiceWavMap, gVoiceWavTxtMap
+    gVoiceWavMap := {}
+    gVoiceWavTxtMap := {}
+    opts := ""
+    vpDir := gSpeakerRoot
+    if (vpDir = "" || !InStr(FileExist(vpDir), "D")) {
+        opts := "(No .wav found)"
+        GuiControl,, VoiceWavDD, |%opts%
+        UpdateRefPlayButton()
+        return
+    }
+    Loop, Files, % vpDir "\*.wav", F
+    {
+        base := SubStr(A_LoopFileName, 1, StrLen(A_LoopFileName) - 4)
+        wavFull := A_LoopFileFullPath
+        txtPath := EnsureTxtExt(wavFull)
+        hasTxt := FileExist(txtPath) ? 1 : 0
+        shown := hasTxt ? base : base " (no .txt)"
+        AppendVoiceWavOption(opts, shown, wavFull, txtPath)
+    }
+    if (opts = "")
+        opts := "(No .wav found)"
+    GuiControl,, VoiceWavDD, |%opts%
+    UpdateRefPlayButton()
+}
+AppendVoiceWavOption(ByRef opts, label, full, txtPath) {
+    global gVoiceWavMap, gVoiceWavTxtMap
+    if !gVoiceWavMap.HasKey(label) {
+        gVoiceWavMap[label] := full
+        gVoiceWavTxtMap[label] := txtPath
+        opts := (opts = "" ? label : opts "|" label)
+    }
+}
+
+OnVoiceWavChoose:
+    Gui, Submit, NoHide
+    label := VoiceWavDD
+    if (label = "" || label = "(No .wav found)")
+        return
+    global gVoiceWavMap, gVoiceWavTxtMap
+    path := gVoiceWavMap.HasKey(label) ? gVoiceWavMap[label] : ""
+    if (path = "" || !FileExist(path)) {
+        gVoiceWavPaths := []
+        UpdateRefPlayButton()
+        SaveSettings()
+        return
+    }
+    tpath := ""
+    if (IsObject(gVoiceWavTxtMap) && gVoiceWavTxtMap.HasKey(label))
+        tpath := gVoiceWavTxtMap[label]
+    if (tpath = "")
+        tpath := EnsureTxtExt(path)
+    if (!FileExist(tpath)) {
+        if (!EnsureTranscriptForWav(path)) {
+            MsgBox, 48, Info, A matching .txt is required for this voice. Selection cleared.
+            gVoiceWavPaths := []
+            GuiControl, Choose, VoiceWavDD, 0
+            UpdateRefPlayButton()
+            SaveSettings()
+            return
+        }
+    }
+    gVoiceWavPaths := []
+    gVoiceWavPaths.Push(path)
+    gSelectedPersonality := ""
+    GuiControl, Choose, ProfDD, 0
+    UpdateRefPlayButton()
+    SaveSettings()
+return
+DeleteVoice:
+    Gui, Submit, NoHide
+    GuiControlGet, curLabel,, VoiceWavDD
+    if (curLabel = "" || curLabel = "(No .wav found)")
+        return
+    global gVoiceWavMap, gVoiceWavTxtMap, gVoiceWavPaths
+    path := gVoiceWavMap.HasKey(curLabel) ? gVoiceWavMap[curLabel] : ""
+    if (path = "" || !FileExist(path)) {
+        gVoiceWavPaths := []
+        GuiControl, Choose, VoiceWavDD, 0
+        BuildVoiceWavOptions()
+        UpdateRefPlayButton()
+        UpdateVoiceWavDisplay()
+        SaveSettings()
+        return
+    }
+    tpath := ""
+    if (IsObject(gVoiceWavTxtMap) && gVoiceWavTxtMap.HasKey(curLabel))
+        tpath := gVoiceWavTxtMap[curLabel]
+    if (tpath = "")
+        tpath := EnsureTxtExt(path)
+    MsgBox, 4, Confirm delete, Delete the selected voice and its matching .txt?`n`nThis will send the files to your Recycle Bin.
+    IfMsgBox, No
+        return
+    RefPlayer_StopAndClose()
+    if (FileExist(path))
+        FileRecycle, %path%
+    if (FileExist(tpath))
+        FileRecycle, %tpath%
+    AppendLog("Deleted voice: " . curLabel)
+    gVoiceWavPaths := []
+    GuiControl, Choose, VoiceWavDD, 0
+    BuildVoiceWavOptions()
+    UpdateRefPlayButton()
+    UpdateVoiceWavDisplay()
+    SaveSettings()
+return
+UpdateVoiceWavDisplay() {
+    return
+}
+global gProfiles := {}
+global gProfileNames := []
+LoadProfilesFromIni() {
+    global iniFile, gProfiles, gProfileNames
+    gProfiles := {}
+    gProfileNames := []
+    if !FileExist(iniFile)
+        return
+    inProfiles := false
+    Loop, Read, %iniFile%
+    {
+        line := A_LoopReadLine
+        t := Trim(line)
+        if (t = "")
+            continue
+        if (SubStr(t, 1, 1) = ";" || SubStr(t, 1, 1) = "#")
+            continue
+        if (SubStr(t, 1, 1) = "[") {
+            if (t = "[Profiles]") {
+                inProfiles := true
+            } else if (inProfiles) {
+                break
+            }
+            continue
+        }
+        if (!inProfiles)
+            continue
+        posEq := InStr(line, "=")
+        if (!posEq)
+            continue
+        key := Trim(SubStr(line, 1, posEq - 1))
+        val := Trim(SubStr(line, posEq + 1))
+        if (key = "")
+            continue
+        arr := []
+        if (val != "") {
+            for _, p in StrSplit(val, "|") {
+                p := Trim(p, " `t`r`n")
+                if (p != "")
+                    arr.Push(p)
+            }
+        }
+        gProfiles[key] := arr
+        gProfileNames.Push(key)
+    }
+}
+RefreshProfileDD() {
+    global gProfileNames
+    opts := ""
+    for _, n in gProfileNames
+        opts .= (opts = "" ? n : "|" n)
+    GuiControl,, ProfileDD, %opts%
+}
+OnAnyKeyLog(wParam, lParam, msg, hwnd) {
+    global gLogHwnd
+    if (hwnd = gLogHwnd)
+        SetTimer, __UpdateLogPin, -1
+}
+OnAnyMouseLog(wParam, lParam, msg, hwnd) {
+    global gLogHwnd, hSeekMini, hSeekClip
+    if (hwnd = gLogHwnd) {
+        SetTimer, __UpdateLogPin, -1
+        return
+    }
+    if (hwnd = hSeekMini && msg = 0x0201) {
+        clickX := lParam & 0xFFFF
+        clickY := (lParam >> 16) & 0xFFFF
+        VarSetCapacity(rcThumb, 16, 0)
+        SendMessage, 0x0419, 0, &rcThumb,, ahk_id %hSeekMini%
+        tL := NumGet(rcThumb, 0, "Int")
+        tT := NumGet(rcThumb, 4, "Int")
+        tR := NumGet(rcThumb, 8, "Int")
+        tB := NumGet(rcThumb, 12, "Int")
+        if (clickX >= tL && clickX <= tR && clickY >= tT && clickY <= tB) {
+            return
+        }
+        SeekMini_JumpAt(clickX)
+        return 1
+    }
+    if (hwnd = hSeekClip && msg = 0x0201) {
+        clickX := lParam & 0xFFFF
+        clickY := (lParam >> 16) & 0xFFFF
+        VarSetCapacity(rcThumb2, 16, 0)
+        SendMessage, 0x0419, 0, &rcThumb2,, ahk_id %hSeekClip%
+        tL2 := NumGet(rcThumb2, 0, "Int")
+        tT2 := NumGet(rcThumb2, 4, "Int")
+        tR2 := NumGet(rcThumb2, 8, "Int")
+        tB2 := NumGet(rcThumb2, 12, "Int")
+        if (clickX >= tL2 && clickX <= tR2 && clickY >= tT2 && clickY <= tB2) {
+            return
+        }
+        SeekClip_JumpAt(clickX)
+        return 1
+    }
+    if (hwnd = hSeekRef && msg = 0x0201) {
+        clickX := lParam & 0xFFFF
+        clickY := (lParam >> 16) & 0xFFFF
+        VarSetCapacity(rcThumb3, 16, 0)
+        SendMessage, 0x0419, 0, &rcThumb3,, ahk_id %hSeekRef%
+        tL3 := NumGet(rcThumb3, 0, "Int")
+        tT3 := NumGet(rcThumb3, 4, "Int")
+        tR3 := NumGet(rcThumb3, 8, "Int")
+        tB3 := NumGet(rcThumb3, 12, "Int")
+        if (clickX >= tL3 && clickX <= tR3 && clickY >= tT3 && clickY <= tB3) {
+            return
+        }
+        SeekRef_JumpAt(clickX)
+        return 1
+    }
+}
+__UpdateLogPin:
+    global gLogPinToBottom
+    gLogPinToBottom := IsLogAtBottom_Robust()
+return
+OnProfileChoose:
+    Gui, Submit, NoHide
+    name := ProfileDD
+    global gProfiles
+    if (name = "" || !gProfiles.HasKey(name))
+        return
+    gVoiceWavPaths := []
+    for _, p in gProfiles[name]
+        gVoiceWavPaths.Push(p)
+    UpdateVoiceWavDisplay()
+    IniWrite, %name%, %iniFile%, GUI, LastProfile
+return
+ProfileSaveAs:
+    InputBox, pname, Save Profile, Enter a name for this profile:
+    if (ErrorLevel || pname = "")
+        return
+    global gProfiles, gProfileNames, gVoiceWavPaths
+    arrCopy := []
+    for _, p in gVoiceWavPaths
+        arrCopy.Push(p)
+    gProfiles[pname] := arrCopy
+    val := ""
+    for _, p in arrCopy
+        val .= (val = "" ? p : "|" p)
+    IniWrite, %val%, %iniFile%, Profiles, %pname%
+    if !(pname in gProfileNames)
+        gProfileNames.Push(pname)
+    RefreshProfileDD()
+    GuiControl,, ProfileDD, %pname%
+    IniWrite, %pname%, %iniFile%, GUI, LastProfile
+return
+ProfileDelete:
+    Gui, Submit, NoHide
+    name := ProfileDD
+    if (name = "")
+        return
+    MsgBox, 4, Confirm, Delete profile "%name%"?
+    IfMsgBox, No
+        return
+    global gProfiles, gProfileNames, iniFile
+    gProfiles.Delete(name)
+    gProfileNames := []
+    for k, _ in gProfiles
+        gProfileNames.Push(k)
+    IniDeleteKey(iniFile, "Profiles", name)
+    RefreshProfileDD()
+    GuiControl,, ProfileDD,
+    IniWrite, % (TextInput = "" ? " " : TextInput), %iniFile%, GUI, TextInput
+return
+IniDeleteKey(file, section, key) {
+    if !FileExist(file)
+        return
+    out := ""
+    inSection := false
+    Loop, Read, %file%
+    {
+        line := A_LoopReadLine
+        t := Trim(line)
+        if (SubStr(t, 1, 1) = "[" && SubStr(t, 0) = "]") {
+            secName := SubStr(t, 2, StrLen(t) - 2)
+            if (secName = section) {
+                inSection := true
+            } else if (inSection) {
+                inSection := false
+            }
+            out .= line "`r`n"
+            continue
+        }
+        if (inSection) {
+            s := line
+            while (SubStr(s, 1, 1) = " " || SubStr(s, 1, 1) = "`t")
+                s := SubStr(s, 2)
+            posEq := InStr(s, "=")
+            if (posEq) {
+                left := Trim(SubStr(s, 1, posEq - 1))
+                if (left = key) {
+                    continue
+                }
+            }
+        }
+        out .= line "`r`n"
+    }
+    FileDelete, %file%
+    FileAppend, %out%, %file%
+}
+IniDeleteSection(file, section) {
+    if !FileExist(file)
+        return
+    out := ""
+    inSection := false
+    Loop, Read, %file%
+    {
+        line := A_LoopReadLine
+        t := Trim(line)
+        if (SubStr(t,1,1) = "[" && SubStr(t,0) = "]") {
+            secName := SubStr(t,2,StrLen(t)-2)
+            if (secName = section) {
+                inSection := true
+                continue
+            } else if (inSection) {
+                inSection := false
+            }
+        }
+        if (inSection)
+            continue
+        out .= line "`r`n"
+    }
+    FileDelete, %file%
+    FileAppend, %out%, %file%
+}
+
+UndoStack_Size() {
+    global gUndoStack
+    return IsObject(gUndoStack) ? gUndoStack.Length() : 0
+}
+
+UndoStack_Save() {
+    global iniFile, gUndoStack
+    IniDeleteSection(iniFile, "UndoStack")
+    FileAppend, [UndoStack]`r`n, %iniFile%
+    idx := 1
+    for _, e in gUndoStack {
+        v := e.masterPath "|" e.masterBackup "|" e.clipPath "|" e.clipBackup
+        FileAppend, Entry%idx%=%v%`r`n, %iniFile%
+        idx++
+    }
+}
+
+UndoStack_Load() {
+    global iniFile, gUndoStack
+    gUndoStack := []
+    if !FileExist(iniFile)
+        return
+    inSec := 0
+    items := {}
+    Loop, Read, %iniFile%
+    {
+        line := A_LoopReadLine
+        t := Trim(line)
+        if (t = "")
+            continue
+        if (SubStr(t,1,1) = "[") {
+            sec := SubStr(t,2,StrLen(t)-2)
+            if (sec = "UndoStack")
+                inSec := 1
+            else if (inSec)
+                break
+            continue
+        }
+        if (!inSec)
+            continue
+        pos := InStr(line, "=")
+        if (!pos)
+            continue
+        key := Trim(SubStr(line, 1, pos-1))
+        val := Trim(SubStr(line, pos+1))
+        if (key = "" || val = "")
+            continue
+        if RegExMatch(key, "i)^Entry(\d+)$", m) {
+            n := m1 + 0
+            items[n] := val
+        }
+    }
+    maxN := 0
+    for k, _ in items
+        if (k > maxN)
+            maxN := k
+    i := 1
+    Loop, %maxN%
+    {
+        if (!items.HasKey(i)) {
+            i++
+            continue
+        }
+        parts := StrSplit(items[i], "|")
+        e := {}
+        e.masterPath := parts.Length() >= 1 ? Trim(parts[1]) : ""
+        e.masterBackup := parts.Length() >= 2 ? Trim(parts[2]) : ""
+        e.clipPath := parts.Length() >= 3 ? Trim(parts[3]) : ""
+        e.clipBackup := parts.Length() >= 4 ? Trim(parts[4]) : ""
+        gUndoStack.Push(e)
+        i++
+    }
+}
+
+UndoStack_Push(masterPath, masterBackup, clipPath, clipBackup) {
+    global gUndoStack
+    e := {}
+    e.masterPath := masterPath
+    e.masterBackup := masterBackup
+    e.clipPath := clipPath
+    e.clipBackup := clipBackup
+    gUndoStack.Push(e)
+    UndoStack_Save()
+}
+
+UndoStack_Pop(ByRef e) {
+    global gUndoStack
+    if (!IsObject(gUndoStack) || gUndoStack.Length() < 1) {
+        e := ""
+        return 0
+    }
+    e := gUndoStack.Pop()
+    UndoStack_Save()
+    return 1
+}
+
+UndoStack_Peek() {
+    global gUndoStack
+    if (!IsObject(gUndoStack) || gUndoStack.Length() < 1)
+        return ""
+    return gUndoStack[gUndoStack.Length()]
+}
+
+UndoStack_TopToGlobals() {
+    global gUndoReady, gUndoMasterPath, gUndoMasterBackupPath, gUndoClipPath, gUndoClipBackupPath
+    e := UndoStack_Peek()
+    if (IsObject(e)) {
+        gUndoReady := 1
+        gUndoMasterPath := e.masterPath
+        gUndoMasterBackupPath := e.masterBackup
+        gUndoClipPath := e.clipPath
+        gUndoClipBackupPath := e.clipBackup
+    } else {
+        gUndoReady := 0
+        gUndoMasterPath := ""
+        gUndoMasterBackupPath := ""
+        gUndoClipPath := ""
+        gUndoClipBackupPath := ""
+    }
+}
+NormalizePathAbsLower(p) {
+    global HiggsDir
+    if (p = "")
+        return ""
+    out := p
+    if (SubStr(out, 2, 1) != ":" && SubStr(out, 1, 2) != "\\")
+        out := HiggsDir "\" out
+    StringLower, outL, out
+    return outL
+}
+AddKeepPath(ByRef map, p) {
+    if (p = "")
+        return
+    pathL := NormalizePathAbsLower(p)
+    if (pathL = "")
+        return
+    map[pathL] := 1
+}
+LoadUndoStackKeepPaths(ByRef keep) {
+    global iniFile
+    if !FileExist(iniFile)
+        return
+    inSec := 0
+    Loop, Read, %iniFile%
+    {
+        line := A_LoopReadLine
+        t := Trim(line)
+        if (t = "")
+            continue
+        if (SubStr(t,1,1) = "[") {
+            sec := SubStr(t,2,StrLen(t)-2)
+            if (sec = "UndoStack")
+                inSec := 1
+            else if (inSec)
+                break
+            continue
+        }
+        if (!inSec)
+            continue
+        pos := InStr(line, "=")
+        if (!pos)
+            continue
+        val := Trim(SubStr(line, pos+1))
+        if (val = "")
+            continue
+        for _, p in StrSplit(val, "|") {
+            p := Trim(p)
+            if (p != "")
+                AddKeepPath(keep, p)
+        }
+    }
+}
+BuildUndoKeepSet() {
+    global gUndoMasterBackupPath, gUndoClipBackupPath
+    keep := {}
+    AddKeepPath(keep, gUndoMasterBackupPath)
+    AddKeepPath(keep, gUndoClipBackupPath)
+    LoadUndoStackKeepPaths(keep)
+    return keep
+}
+CleanupUndoBackups() {
+    global HiggsDir
+    keep := BuildUndoKeepSet()
+    Loop, Files, % HiggsDir "\*.undo_bak", R
+    {
+        f := A_LoopFileFullPath
+        fL := NormalizePathAbsLower(f)
+        if (!keep.HasKey(fL)) {
+            FileDelete, %f%
+            if (ErrorLevel = 0)
+                AppendLog("> Cleaned undo: " f)
+        }
+    }
+    Loop, Files, % HiggsDir "\*.undo_bak_*", R
+    {
+        f2a := A_LoopFileFullPath
+        f2aL := NormalizePathAbsLower(f2a)
+        if (!keep.HasKey(f2aL)) {
+            FileDelete, %f2a%
+            if (ErrorLevel = 0)
+                AppendLog("> Cleaned undo: " f2a)
+        }
+    }
+    Loop, Files, % HiggsDir "\undo_clip_*.wav", R
+    {
+        f2 := A_LoopFileFullPath
+        f2L := NormalizePathAbsLower(f2)
+        if (!keep.HasKey(f2L)) {
+            FileDelete, %f2%
+            if (ErrorLevel = 0)
+                AppendLog("> Cleaned undo clip: " f2)
+        }
+    }
+}
+__MiniThumbPaintKick:
+    global hSeekMini, TBM_SETRANGE, TBM_SETPOS, TBM_SETPAGESIZE, TBM_SETTICFREQ, progSetMini
+    if (!hSeekMini)
+        return
+r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekMini%
+SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekMini%
+    SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekMini%
+    progSetMini := true
+    SendMessage, %TBM_SETPOS%, 1, 1,, ahk_id %hSeekMini%
+    SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekMini%
+    progSetMini := false
+    DllCall("RedrawWindow", "Ptr", hSeekMini+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+return
+MasterPlayer_Load(path) {
+    global masterPlayer, masterLoadedPath, hSeekMini, progSetMini, HiggsDir
+    global TBM_SETRANGE, TBM_SETPOS, TBM_SETPAGESIZE, TBM_SETTICFREQ
+    global miniHoldPosMs
+    if (path = "")
+        return
+    if (SubStr(path, 2, 1) != ":" && SubStr(path, 1, 2) != "\\")
+        path := HiggsDir "\" EnsureWavExt(path)
+    if (!FileExist(path)) {
+        return
+    }
+    masterPlayer.Close()
+    ok := masterPlayer.Open(path)
+    if (ok) {
+        masterLoadedPath := path
+        miniHoldPosMs := -1
+        GuiControl,, LblDurMini, % FormatTime(masterPlayer.GetLen())
+        GuiControl,, LblPosMini, 00:00
+        if (hSeekMini) {
+            r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+            SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekMini%
+            SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekMini%
+            SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekMini%
+            progSetMini := true
+            SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekMini%
+            progSetMini := false
+            DllCall("RedrawWindow", "Ptr", hSeekMini+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+        }
+        SetTimer, MasterTick, On
+        GuiControl,, BtnPlayMini, Play
+    }
+}
+
+MasterPlayer_StopAndClose() {
+    global masterPlayer
+    if (IsObject(masterPlayer) && masterPlayer.opened)
+        masterPlayer.Close()
+    SetTimer, MasterTick, Off
+}
+ClipPlayer_Load(path) {
+    global clipPlayer, clipLoadedPath, hSeekClip, progSetClip, HiggsDir
+    global TBM_SETRANGE, TBM_SETPAGESIZE, TBM_SETTICFREQ, TBM_SETPOS
+    global clipHoldPosMs
+    if (path = "")
+        return
+    if (SubStr(path, 2, 1) != ":" && SubStr(path, 1, 2) != "\\")
+        path := HiggsDir "\" EnsureWavExt(path)
+    if (!FileExist(path)) {
+        return
+    }
+    clipPlayer.Close()
+    ok := clipPlayer.Open(path)
+    if (ok) {
+        clipLoadedPath := path
+        clipHoldPosMs := -1
+        GuiControl,, LblDurClip, % FormatTime(clipPlayer.GetLen())
+        GuiControl,, LblPosClip, 00:00
+        if (hSeekClip) {
+            r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+            SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekClip%
+            SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekClip%
+            SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekClip%
+            progSetClip := true
+            SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekClip%
+            progSetClip := false
+            DllCall("RedrawWindow", "Ptr", hSeekClip+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+        }
+    }
+}
+
+ClipPlayer_StopAndClose() {
+    global clipPlayer, clipIsPlaying
+    if (IsObject(clipPlayer) && clipPlayer.opened)
+        clipPlayer.Close()
+    clipIsPlaying := false
+}
+
+__ClipThumbPaintKick:
+    global hSeekClip, TBM_SETRANGE, TBM_SETPAGESIZE, TBM_SETTICFREQ, TBM_SETPOS, progSetClip
+    if (!hSeekClip)
+        return
+r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+SendMessage, %TBM_SETRANGE%, 1, %r%,, ahk_id %hSeekClip%
+SendMessage, %TBM_SETPAGESIZE%, 0, 1,, ahk_id %hSeekClip%
+SendMessage, %TBM_SETTICFREQ%, 50, 0,, ahk_id %hSeekClip%
+progSetClip := true
+SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekClip%
+progSetClip := false
+DllCall("RedrawWindow", "Ptr", hSeekClip+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+return
+
+ClipTick:
+if (!clipPlayer.opened)
+    return
+if (draggingClip && !GetKeyState("LButton","P")) {
+    EndDragClip()
+}
+mode := clipPlayer.Mode()
+pos  := clipPlayer.GetPos()
+len  := clipPlayer.GetLen()
+if (mode = "playing") {
+    if (!clipIsPlaying) {
+        clipIsPlaying := true
+    }
+    posToShow := pos
+    if (clipHoldPosMs >= 0)
+        clipHoldPosMs := -1
+} else {
+    if (clipIsPlaying) {
+        clipIsPlaying := false
+    }
+    GuiControl,, BtnPlayClip, Play
+    if (len > 0 && pos >= len - 1) {
+        clipPlayer.Stop()
+        clipPlayer.Seek(0, true)
+        progSetClip := true
+        SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekClip%
+        progSetClip := false
+        GuiControl,, LblPosClip, 00:00
+        posToShow := 0
+        ClipPlayer_StopAndClose()
+        return
+    } else {
+        if (clipHoldPosMs >= 0)
+            posToShow := clipHoldPosMs
+        else
+            posToShow := pos
+    }
+}
+if (len > 0) {
+    if (posToShow < 0)
+        posToShow := 0
+    if (posToShow >= len)
+        posToShow := len - 1
+    pct := Floor((posToShow/len)*1000)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetClip := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekClip%
+    progSetClip := false
+    curPosStr := FormatMiniTime(posToShow)
+    if (curPosStr != gClipLastPosStr) {
+        GuiControl,, LblPosClip, % curPosStr
+        gClipLastPosStr := curPosStr
+    }
+    curDurStr := FormatMiniTime(len)
+    if (curDurStr != gClipLastDurStr) {
+        GuiControl,, LblDurClip, % curDurStr
+        gClipLastDurStr := curDurStr
+    }
+}
+return
+EndDragClip() {
+    global draggingClip, wasPlayingClip, lastSeekClip, clipPlayer, clipHoldPosMs, clipIsPlaying
+    if (!draggingClip)
+        return
+    draggingClip := false
+    if (clipPlayer.opened) {
+        if (wasPlayingClip) {
+            clipPlayer.Play(lastSeekClip)
+            clipHoldPosMs := -1
+            GuiControl,, BtnPlayClip, Pause
+        } else {
+            clipPlayer.Seek(lastSeekClip, true)
+            clipHoldPosMs := lastSeekClip
+            GuiControl,, BtnPlayClip, Play
+        }
+        GuiControl,, LblPosClip, % FormatMiniTime(lastSeekClip)
+    }
+    wasPlayingClip := false
+}
+
+SeekClip_JumpAt(xClient) {
+    global hSeekClip, clipPlayer, clipHoldPosMs, progSetClip, TBM_SETPOS
+    VarSetCapacity(rcChan, 16, 0)
+    SendMessage, 0x041A, 0, &rcChan,, ahk_id %hSeekClip%
+    cL := NumGet(rcChan, 0, "Int")
+    cT := NumGet(rcChan, 4, "Int")
+    cR := NumGet(rcChan, 8, "Int")
+    cB := NumGet(rcChan, 12, "Int")
+    cw := cR - cL
+    if (cw < 1)
+        return
+    VarSetCapacity(rcThumb, 16, 0)
+    SendMessage, 0x0419, 0, &rcThumb,, ahk_id %hSeekClip%
+    tL := NumGet(rcThumb, 0, "Int")
+    tR := NumGet(rcThumb, 8, "Int")
+    tW := tR - tL
+    if (tW < 1)
+        tW := 1
+    travel := cw - tW
+    if (travel < 1)
+        travel := 1
+    posPix := xClient - cL - Floor(tW / 2)
+    if (posPix < 0)
+        posPix := 0
+    if (posPix > travel)
+        posPix := travel
+    pct := Floor((posPix * 1000.0) / travel)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetClip := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekClip%
+    progSetClip := false
+    len := clipPlayer.GetLen()
+    newMs := (len > 0) ? Floor((pct / 1000.0) * len) : 0
+    if (len > 0) {
+        if (newMs < 0)
+            newMs := 0
+        if (newMs >= len)
+            newMs := len - 1
+    }
+    wasPlaying := (clipPlayer.Mode() = "playing")
+    if (wasPlaying) {
+        clipPlayer.Play(newMs)
+        clipHoldPosMs := -1
+    } else {
+        clipPlayer.Seek(newMs, true)
+        clipHoldPosMs := newMs
+    }
+    GuiControl,, LblPosClip, % FormatMiniTime(newMs)
+}
+SeekRef_JumpAt(xClient) {
+    global hSeekRef, refPlayer, refHoldPosMs, progSetRef, TBM_SETPOS
+    VarSetCapacity(rcChan, 16, 0)
+    SendMessage, 0x041A, 0, &rcChan,, ahk_id %hSeekRef%
+    cL := NumGet(rcChan, 0, "Int")
+    cT := NumGet(rcChan, 4, "Int")
+    cR := NumGet(rcChan, 8, "Int")
+    cB := NumGet(rcChan, 12, "Int")
+    cw := cR - cL
+    if (cw < 1)
+        return
+    VarSetCapacity(rcThumb, 16, 0)
+    SendMessage, 0x0419, 0, &rcThumb,, ahk_id %hSeekRef%
+    tL := NumGet(rcThumb, 0, "Int")
+    tR := NumGet(rcThumb, 8, "Int")
+    tW := tR - tL
+    if (tW < 1)
+        tW := 1
+    travel := cw - tW
+    if (travel < 1)
+        travel := 1
+    posPix := xClient - cL - Floor(tW / 2)
+    if (posPix < 0)
+        posPix := 0
+    if (posPix > travel)
+        posPix := travel
+    pct := Floor((posPix * 1000.0) / travel)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetRef := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekRef%
+    progSetRef := false
+    len := refPlayer.GetLen()
+    newMs := (len > 0) ? Floor((pct / 1000.0) * len) : 0
+    if (len > 0) {
+        if (newMs < 0)
+            newMs := 0
+        if (newMs >= len)
+            newMs := len - 1
+    }
+    wasPlaying := (refPlayer.Mode() = "playing")
+    if (wasPlaying) {
+        refPlayer.Play(newMs)
+        refHoldPosMs := -1
+    } else {
+        refPlayer.Seek(newMs, true)
+        refHoldPosMs := newMs
+    }
+    GuiControl,, LblPosRef, % FormatMiniTime(newMs)
+}
+BtnPlayMini:
+    global miniHoldPosMs, miniIsPlaying
+    if (!masterPlayer.opened) {
+        Gui, Submit, NoHide
+        if (MasterPath != "")
+            MasterPlayer_Load(MasterPath)
+        else if (masterLoadedPath != "")
+            MasterPlayer_Load(masterLoadedPath)
+    }
+    if (!masterPlayer.opened) {
+        MsgBox, 48, Info, No master file loaded. Choose one or set the Master file path, then click Play.
+        return
+    }
+    mode := masterPlayer.Mode()
+    curPos := masterPlayer.GetPos()
+    curLen := masterPlayer.GetLen()
+    if (mode = "playing") {
+        masterPlayer.Pause()
+        playStartTick := 0
+        GuiControl,, BtnPlayMini, Play
+        miniIsPlaying := false
+    } else {
+        if (curLen > 0 && curPos >= curLen - 1) {
+            masterPlayer.Seek(0, true)
+            miniHoldPosMs := 0
+        }
+        if (miniHoldPosMs >= 0) {
+            masterPlayer.Play(miniHoldPosMs)
+        } else {
+            masterPlayer.Play()
+        }
+        playStartTick := A_TickCount
+        GuiControl,, BtnPlayMini, Pause
+        miniHoldPosMs := -1
+        miniIsPlaying := true
+    }
+return
+BtnStopMini:
+    global miniHoldPosMs, miniIsPlaying
+    masterPlayer.Stop()
+    masterPlayer.Seek(0, true)
+    miniHoldPosMs := 0
+    playStartTick := 0
+    GuiControl,, BtnPlayMini, Play
+    progSetMini := true
+    SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekMini%
+    progSetMini := false
+    GuiControl,, LblPosMini, 00:00
+    miniIsPlaying := false
+return
+OnScrollMini(wParam, lParam, msg, hwnd) {
+    global hSeekMini, draggingMini, wasPlayingMini, lastSeekMini
+    global masterPlayer, playStartTick, miniHoldPosMs, miniIsPlaying
+    global TB_THUMBTRACK, TB_ENDTRACK, TB_THUMBPOSITION, TBM_GETPOS
+    global progSetMini
+    global hSeekClip, draggingClip, wasPlayingClip, lastSeekClip
+    global clipPlayer, clipHoldPosMs, clipIsPlaying
+    global progSetClip
+    global hSeekRef, draggingRef, wasPlayingRef, lastSeekRef
+    global refPlayer, refHoldPosMs, refIsPlaying
+    global progSetRef
+
+    if (lParam = hSeekMini) {
+        if (progSetMini)
+            return
+        code := wParam & 0xFFFF
+        if (code != TB_THUMBTRACK && code != TB_THUMBPOSITION && code != TB_ENDTRACK)
+            return
+        SendMessage, %TBM_GETPOS%, 0, 0,, ahk_id %hSeekMini%
+        seekPos := ErrorLevel
+        len := masterPlayer.GetLen()
+        newMs := (len > 0) ? Floor((seekPos / 1000.0) * len) : 0
+        if (len > 0) {
+            if (newMs < 0)
+                newMs := 0
+            if (newMs >= len)
+                newMs := len - 1
+        }
+        if (code = TB_THUMBTRACK) {
+            if (!draggingMini) {
+                draggingMini := true
+                wasPlayingMini := (masterPlayer.Mode() = "playing")
+                if (wasPlayingMini) {
+                    masterPlayer.Pause()
+                    GuiControl,, BtnPlayMini, Play
+                    miniIsPlaying := false
+                }
+            }
+            lastSeekMini := newMs
+            miniHoldPosMs := newMs
+            if (masterPlayer.opened) {
+                masterPlayer.Seek(newMs, true)
+            }
+            GuiControl,, LblPosMini, % FormatMiniTime(newMs)
+        } else {
+            lastSeekMini := newMs
+            miniHoldPosMs := newMs
+            EndDragMini()
+        }
+        return
+    }
+
+    if (lParam = hSeekClip) {
+        if (progSetClip)
+            return
+        code := wParam & 0xFFFF
+        if (code != TB_THUMBTRACK && code != TB_THUMBPOSITION && code != TB_ENDTRACK)
+            return
+        SendMessage, %TBM_GETPOS%, 0, 0,, ahk_id %hSeekClip%
+        seekPos2 := ErrorLevel
+        len2 := clipPlayer.GetLen()
+        newMs2 := (len2 > 0) ? Floor((seekPos2 / 1000.0) * len2) : 0
+        if (len2 > 0) {
+            if (newMs2 < 0)
+                newMs2 := 0
+            if (newMs2 >= len2)
+                newMs2 := len2 - 1
+        }
+        if (code = TB_THUMBTRACK) {
+            if (!draggingClip) {
+                draggingClip := true
+                wasPlayingClip := (clipPlayer.Mode() = "playing")
+                if (wasPlayingClip) {
+                    clipPlayer.Pause()
+                    GuiControl,, BtnPlayClip, Play
+                    clipIsPlaying := false
+                }
+            }
+            lastSeekClip := newMs2
+            clipHoldPosMs := newMs2
+            if (clipPlayer.opened) {
+                clipPlayer.Seek(newMs2, true)
+            }
+            GuiControl,, LblPosClip, % FormatMiniTime(newMs2)
+        } else {
+            lastSeekClip := newMs2
+            clipHoldPosMs := newMs2
+            EndDragClip()
+        }
+        return
+    }
+
+    if (lParam = hSeekRef) {
+        if (progSetRef)
+            return
+        code := wParam & 0xFFFF
+        if (code != TB_THUMBTRACK && code != TB_THUMBPOSITION && code != TB_ENDTRACK)
+            return
+        SendMessage, %TBM_GETPOS%, 0, 0,, ahk_id %hSeekRef%
+        seekPos3 := ErrorLevel
+        len3 := refPlayer.GetLen()
+        newMs3 := (len3 > 0) ? Floor((seekPos3 / 1000.0) * len3) : 0
+        if (len3 > 0) {
+            if (newMs3 < 0)
+                newMs3 := 0
+            if (newMs3 >= len3)
+                newMs3 := len3 - 1
+        }
+        if (code = TB_THUMBTRACK) {
+            if (!draggingRef) {
+                draggingRef := true
+                wasPlayingRef := (refPlayer.Mode() = "playing")
+                if (wasPlayingRef) {
+                    refPlayer.Pause()
+                    GuiControl,, BtnRefPlay, Play
+                    refIsPlaying := false
+                }
+            }
+            lastSeekRef := newMs3
+            refHoldPosMs := newMs3
+            if (refPlayer.opened) {
+                refPlayer.Seek(newMs3, true)
+            }
+            GuiControl,, LblPosRef, % FormatMiniTime(newMs3)
+        } else {
+            lastSeekRef := newMs3
+            refHoldPosMs := newMs3
+            if (draggingRef) {
+                draggingRef := false
+                if (refPlayer.opened) {
+                    if (wasPlayingRef) {
+                        refPlayer.Play(lastSeekRef)
+                        refHoldPosMs := -1
+                        GuiControl,, BtnRefPlay, Pause
+                    } else {
+                        refPlayer.Seek(lastSeekRef, true)
+                        GuiControl,, BtnRefPlay, Play
+                    }
+                    GuiControl,, LblPosRef, % FormatMiniTime(lastSeekRef)
+                }
+                wasPlayingRef := false
+            }
+        }
+        return
+    }
+}
+
+EndDragMini() {
+    global draggingMini, wasPlayingMini, lastSeekMini, masterPlayer, playStartTick, miniHoldPosMs
+    if (!draggingMini)
+        return
+    draggingMini := false
+    if (masterPlayer.opened) {
+        if (wasPlayingMini) {
+            masterPlayer.Play(lastSeekMini)
+            miniHoldPosMs := -1
+            playStartTick := A_TickCount
+            GuiControl,, BtnPlayMini, Pause
+        } else {
+            masterPlayer.Seek(lastSeekMini, true)
+            miniHoldPosMs := lastSeekMini
+            GuiControl,, BtnPlayMini, Play
+        }
+        GuiControl,, LblPosMini, % FormatMiniTime(lastSeekMini)
+    }
+    wasPlayingMini := false
+}
+FormatMiniTime(ms) {
+    total := Floor(ms/1000)
+    m := Floor(total/60)
+    s := Mod(total, 60)
+    return Format("{:02}:{:02}", m, s)
+}
+MasterTick:
+if (!masterPlayer.opened)
+    return
+if (draggingMini && !GetKeyState("LButton","P")) {
+    EndDragMini()
+}
+mode := masterPlayer.Mode()
+pos  := masterPlayer.GetPos()
+len  := masterPlayer.GetLen()
+if (mode = "playing") {
+    if (!miniIsPlaying) {
+        miniIsPlaying := true
+        GuiControl,, BtnPlayMini, Pause
+    }
+    posToShow := pos
+    if (miniHoldPosMs >= 0)
+        miniHoldPosMs := -1
+} else {
+    if (miniIsPlaying) {
+        miniIsPlaying := false
+        GuiControl,, BtnPlayMini, Play
+    }
+    if (len > 0 && pos >= len - 1) {
+        masterPlayer.Stop()
+        masterPlayer.Seek(0, true)
+        progSetMini := true
+        SendMessage, %TBM_SETPOS%, 1, 0,, ahk_id %hSeekMini%
+        progSetMini := false
+        GuiControl,, LblPosMini, 00:00
+        posToShow := 0
+        miniHoldPosMs := 0
+        return
+    } else {
+        if (miniHoldPosMs >= 0)
+            posToShow := miniHoldPosMs
+        else
+            posToShow := pos
+    }
+}
+if (len > 0) {
+    if (posToShow < 0)
+        posToShow := 0
+    if (posToShow >= len)
+        posToShow := len - 1
+    pct := Floor((posToShow/len)*1000)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetMini := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekMini%
+    progSetMini := false
+    curPosStr := FormatMiniTime(posToShow)
+    if (curPosStr != gMiniLastPosStr) {
+        GuiControl,, LblPosMini, % curPosStr
+        gMiniLastPosStr := curPosStr
+    }
+    curDurStr := FormatMiniTime(len)
+    if (curDurStr != gMiniLastDurStr) {
+        GuiControl,, LblDurMini, % curDurStr
+        gMiniLastDurStr := curDurStr
+    }
+}
+return
+SeekMini_JumpAt(xClient) {
+    global hSeekMini, masterPlayer, miniHoldPosMs, playStartTick, progSetMini, TBM_SETPOS
+    VarSetCapacity(rcChan, 16, 0)
+    SendMessage, 0x041A, 0, &rcChan,, ahk_id %hSeekMini%
+    cL := NumGet(rcChan, 0, "Int")
+    cT := NumGet(rcChan, 4, "Int")
+    cR := NumGet(rcChan, 8, "Int")
+    cB := NumGet(rcChan, 12, "Int")
+    cw := cR - cL
+    if (cw < 1)
+        return
+    VarSetCapacity(rcThumb, 16, 0)
+    SendMessage, 0x0419, 0, &rcThumb,, ahk_id %hSeekMini%
+    tL := NumGet(rcThumb, 0, "Int")
+    tR := NumGet(rcThumb, 8, "Int")
+    tW := tR - tL
+    if (tW < 1)
+        tW := 1
+    travel := cw - tW
+    if (travel < 1)
+        travel := 1
+    posPix := xClient - cL - Floor(tW / 2)
+    if (posPix < 0)
+        posPix := 0
+    if (posPix > travel)
+        posPix := travel
+    pct := Floor((posPix * 1000.0) / travel)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    progSetMini := true
+    SendMessage, %TBM_SETPOS%, 1, %pct%,, ahk_id %hSeekMini%
+    progSetMini := false
+    len := masterPlayer.GetLen()
+    newMs := (len > 0) ? Floor((pct / 1000.0) * len) : 0
+    if (len > 0) {
+        if (newMs < 0)
+            newMs := 0
+        if (newMs >= len)
+            newMs := len - 1
+    }
+    wasPlaying := (masterPlayer.Mode() = "playing")
+    if (wasPlaying) {
+        masterPlayer.Play(newMs)
+        miniHoldPosMs := -1
+        playStartTick := A_TickCount
+    } else {
+        masterPlayer.Seek(newMs, true)
+        miniHoldPosMs := newMs
+    }
+    GuiControl,, LblPosMini, % FormatMiniTime(newMs)
+}
+FormatTime(ms) {
+    total := Floor(ms/1000)
+    m := Floor(total/60)
+    s := Mod(total, 60)
+    return Format("{:02}:{:02}", m, s)
+}
+GuiClose:
+GuiEscape:
+TrayExit:
+    ShutdownAndExit()
+return
+ShutdownAndExit() {
+    global WM_HSCROLL
+    StopSynthesis()
+    StopAudio()
+    RefPlayer_StopAndClose()
+    MasterPlayer_StopAndClose()
+    SetTimer, MasterTick, Off
+    SetTimer, PumpOutput, Off
+    SetTimer, _EnforceProtocol, Off
+    SetTimer, _StreamPlayPump, Off
+    SetTimer, _StreamPollDone, Off
+    SetTimer, __Log_EnsureBottom, Off
+    SetTimer, __MiniThumbPaintKick, Off
+    SetTimer, __UpdateLogPin, Off
+    OnMessage(WM_HSCROLL, "")
+    OnMessage(0x0115, "")
+    OnMessage(0x020A, "")
+    OnMessage(0x0100, "")
+    OnMessage(0x0201, "")
+    SaveSettings()
+    ExitApp
+}
+Menu, Tray, Add, Exit, TrayExit
+ExecStartRedirect(cmdCore, workDir, outLog, errLog) {
+    shell := ComObjCreate("WScript.Shell")
+    if (workDir != "")
+        shell.CurrentDirectory := workDir
+    if (outLog = "")
+        outQ := "NUL"
+    else
+        outQ := Q(outLog)
+    if (errLog = "")
+        errQ := "NUL"
+    else
+        errQ := Q(errLog)
+    cmdGroup := "(" . cmdCore . " 1>> " . outQ . " 2>> " . errQ . ")"
+    full := ComSpec . " /C " . cmdGroup
+    return shell.Exec(full)
+}
+StartTail(outLog, errLog) {
+    global gLogOutPath, gLogErrPath, gTailOutPos, gTailErrPos
+    gLogOutPath := outLog
+    gLogErrPath := errLog
+    gTailOutPos := 0
+    gTailErrPos := 0
+    SetTimer, TailLogs, 200
+}
+StopTail() {
+    SetTimer, TailLogs, Off
+}
+TailLogs:
+    global gLogOutPath, gLogErrPath, gTailOutPos, gTailErrPos
+    if (gLogOutPath != "" && FileExist(gLogOutPath)) {
+        f := FileOpen(gLogOutPath, "r")
+        if IsObject(f) {
+            sz := f.Length
+            if (sz > gTailOutPos) {
+                f.Pos := gTailOutPos
+                chunk := f.Read(sz - gTailOutPos)
+                gTailOutPos := f.Pos
+                if (chunk != "") {
+                    Loop, Parse, chunk, `n, `r
+                    {
+                        line := A_LoopField
+                        if (line = "")
+                            continue
+                        Gui, Submit, NoHide
+                        if !(ShowVerbose = 1) {
+                            if RegExMatch(line, "i)^\s*>\s*tts_models\/.+is already downloaded\.$")
+                                continue
+                            if RegExMatch(line, "i)^\s*>\s*Running:")
+                                continue
+                            if RegExMatch(line, "i)^\s*>\s*Using model:")
+                                continue
+                            if RegExMatch(line, "i)^\s*>\s*Text splitted to sentences\.")
+                                continue
+                            if RegExMatch(line, "i)^\s*>?\s*Text:")
+                                continue
+                        }
+                        if (ShowVerbose = 1) || !RegExMatch(line, "i)^STREAM_")
+                            AppendLog(line)
+                        TryExtractMetrics(line)
+                    }
+                }
+                f.Close()
+            } else {
+                f.Close()
+            }
+        }
+    }
+    if (gLogErrPath != "" && FileExist(gLogErrPath)) {
+        ef := FileOpen(gLogErrPath, "r")
+        if IsObject(ef) {
+            esz := ef.Length
+            if (esz > gTailErrPos) {
+                ef.Pos := gTailErrPos
+                echunk := ef.Read(esz - gTailErrPos)
+                gTailErrPos := ef.Pos
+                if (echunk != "") {
+                    Loop, Parse, echunk, `n, `r
+                    {
+                        eline := A_LoopField
+                        if (eline = "")
+                            continue
+                        Gui, Submit, NoHide
+                        if (ShowVerbose = 1)
+                            AppendLog("[ERR] " eline)
+                    }
+                }
+                ef.Close()
+            } else {
+                ef.Close()
+            }
+        }
+    }
+return
+IsAbsPath(p) {
+    if (p = "")
+        return false
+    return (SubStr(p, 2, 1) = ":" || SubStr(p, 1, 2) = "\\")
+}
+StripAudioExt(name) {
+    l := ""
+    StringLower, l, name
+    if (SubStr(l, -3) = ".wav")
+        return SubStr(name, 1, StrLen(name) - 4)
+    if (SubStr(l, -3) = ".mp3")
+        return SubStr(name, 1, StrLen(name) - 4)
+    return name
+}
+NormalizeRefToken(rr, HiggsDir) {
+    rr := Trim(rr, " `t`r`n""")
+    if (rr = "")
+        return ""
+    if (IsAbsPath(rr) && FileExist(rr))
+        return rr
+    if (InStr(rr, "\") || InStr(rr, "/")) {
+        maybe := HiggsDir "\" rr
+        if (FileExist(maybe))
+            return maybe
+        if (FileExist(rr))
+            return rr
+        SplitPath, rr, fn
+        lbl := StripAudioExt(fn)
+        return lbl
+    }
+    rr := StripAudioExt(rr)
+    maybe2 := HiggsDir "\" rr
+    if (FileExist(maybe2))
+        return maybe2
+    return rr
+}
+BuildNormalizedRefList(higgsRefRaw, speakerPaths, HiggsDir) {
+    out := []
+    if (Trim(higgsRefRaw) != "") {
+        for _, tok in StrSplit(higgsRefRaw, ",") {
+            t := NormalizeRefToken(tok, HiggsDir)
+            if (t != "")
+                out.Push(t)
+        }
+    }
+    for _, sp in speakerPaths {
+        t2 := NormalizeRefToken(sp, HiggsDir)
+        if (t2 != "")
+            out.Push(t2)
+    }
+    return out
+}
+;;; I need this hotkey for debug developer sanity.
+F11::
+Reload
+Return
+SplicerOpen:
+; Requires AHK v1
+global masterPlayer, clipPlayer, refPlayer, MasterPath, MyGuiHwnd, gSplicerPid, gSplicerRunning
+global gSplicerContext, gSplicerContextPath
+Gui, Submit, NoHide
+if (gSplicerRunning)
+{
+    if (gSplicerPid)
+    {
+        Process, Exist, %gSplicerPid%
+        if (ErrorLevel)
+        {
+            WinActivate, ahk_pid %gSplicerPid%
+            return
+        }
+    }
+}
+Gosub, __CloseAllAudioPlayers
+Gui, +Disabled
+splicer := A_ScriptDir "\Splicer.ahk"
+if (!FileExist(splicer))
+{
+    Gui, -Disabled
+    MsgBox, 16, Error, Splicer.ahk not found in %A_ScriptDir%.
+    return
+}
+mp := (IsFunc("EnsureWavExt") ? EnsureWavExt(MasterPath) : MasterPath)
+gSplicerContext := "master"
+gSplicerContextPath := mp
+Run, "%A_AhkPath%" "%splicer%" "%mp%" "%MyGuiHwnd%", %A_ScriptDir%, , gSplicerPid
+gSplicerRunning := 1
+SetTimer, __Splicer_Poll, 500
+return
+__Splicer_Poll:
+global gSplicerPid, gSplicerRunning
+if (!gSplicerRunning)
+    return
+Process, Exist, %gSplicerPid%
+if (ErrorLevel = 0)
+{
+    SetTimer, __Splicer_Poll, Off
+    Gosub, __Splicer_OnClosed
+}
+return
+
+; Requires AHK v1
+
+SplicerOpen_Voice:
+; Requires AHK v1
+global gVoiceWavMap, VoiceWavDD, refLoadedPath, HiggsDir
+global MyGuiHwnd, gSplicerPid, gSplicerRunning
+global gSplicerContext, gSplicerContextPath
+Gui, Submit, NoHide
+path := ""
+if (refLoadedPath != "" && FileExist(refLoadedPath))
+    path := refLoadedPath
+else
+{
+    GuiControlGet, curSel,, VoiceWavDD
+    if (curSel != "" && gVoiceWavMap.HasKey(curSel)) {
+        tmp := gVoiceWavMap[curSel]
+        if (SubStr(tmp, 2, 1) != ":" && SubStr(tmp, 1, 2) != "\\")
+            tmp := HiggsDir "\" tmp
+        path := (IsFunc("EnsureWavExt") ? EnsureWavExt(tmp) : tmp)
+    }
+}
+if (path = "" || !FileExist(path))
+{
+    MsgBox, 48, Info, No voice reference file to edit. Load or choose one first.
+    return
+}
+Gosub, __CloseAllAudioPlayers
+Gui, +Disabled
+splicer := A_ScriptDir "\Splicer.ahk"
+if (!FileExist(splicer))
+{
+    Gui, -Disabled
+    MsgBox, 16, Error, Splicer.ahk not found in %A_ScriptDir%.
+    return
+}
+gSplicerContext := "voice"
+gSplicerContextPath := path
+Run, "%A_AhkPath%" "%splicer%" "%path%" "%MyGuiHwnd%", %A_ScriptDir%, , gSplicerPid
+gSplicerRunning := 1
+SetTimer, __Splicer_Poll, 500
+return
+
+SplicerOpen_Clip:
+; Requires AHK v1
+global clipLoadedPath, gLastWavPath, HiggsDir
+global MyGuiHwnd, gSplicerPid, gSplicerRunning
+global gSplicerContext, gSplicerContextPath
+Gui, Submit, NoHide
+path := ""
+if (clipLoadedPath != "" && FileExist(clipLoadedPath))
+    path := clipLoadedPath
+else if (gLastWavPath != "")
+{
+    tmp := gLastWavPath
+    if (SubStr(tmp, 2, 1) != ":" && SubStr(tmp, 1, 2) != "\\")
+        tmp := HiggsDir "\" tmp
+    path := (IsFunc("EnsureWavExt") ? EnsureWavExt(tmp) : tmp)
+}
+if (path = "" || !FileExist(path))
+{
+    MsgBox, 48, Info, No generated/uploaded clip to edit. Generate or upload first.
+    return
+}
+Gosub, __CloseAllAudioPlayers
+Gui, +Disabled
+splicer := A_ScriptDir "\Splicer.ahk"
+if (!FileExist(splicer))
+{
+    Gui, -Disabled
+    MsgBox, 16, Error, Splicer.ahk not found in %A_ScriptDir%.
+    return
+}
+gSplicerContext := "clip"
+gSplicerContextPath := path
+Run, "%A_AhkPath%" "%splicer%" "%path%" "%MyGuiHwnd%", %A_ScriptDir%, , gSplicerPid
+gSplicerRunning := 1
+SetTimer, __Splicer_Poll, 500
+return
+__Splicer_OnClosed:
+; Requires AHK v1
+global MasterPath, gSplicerPid, gSplicerRunning
+global gSplicerContext, gSplicerContextPath
+Gui, -Disabled
+gSplicerRunning := 0
+gSplicerPid := 0
+ctx := gSplicerContext
+pth := gSplicerContextPath
+gSplicerContext := ""
+gSplicerContextPath := ""
+if (ctx = "master")
+{
+    if (MasterPath != "")
+        MasterPlayer_Load(MasterPath)
+}
+else if (ctx = "voice")
+{
+    if (pth != "")
+        RefPlayer_Load(pth)
+    UpdateRefPlayButton()
+}
+else if (ctx = "clip")
+{
+    if (pth != "") {
+        gLastWavPath := pth
+        ClipPlayer_Load(pth)
+    }
+    UpdateClipControlsEnabled()
+}
+return
+
+; Requires AHK v1
+__CloseAllAudioPlayers:
+global masterPlayer, clipPlayer, refPlayer, miniIsPlaying, clipIsPlaying, refIsPlaying
+if IsObject(masterPlayer)
+{
+    masterPlayer.Stop()
+    masterPlayer.Close()
+}
+if IsObject(clipPlayer)
+{
+    clipPlayer.Stop()
+    clipPlayer.Close()
+}
+if IsObject(refPlayer)
+{
+    refPlayer.Stop()
+    refPlayer.Close()
+}
+miniIsPlaying := false
+clipIsPlaying := false
+refIsPlaying := false
+return

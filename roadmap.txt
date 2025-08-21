@@ -1,0 +1,2009 @@
+
+;Ahk v1 Only - No Nested functions or v2 expressions.
+;Splicer for audixt - called with #include directive.
+#NoEnv
+SetBatchLines, -1
+global sp_diag_last_tick := 0
+global sp_diag_last_sig := ""
+global sp_diag_min_ms := 800
+global sp_gate := {}
+global __sp_logged_first := 0
+global sp_hSeek := 0
+global sp_progSetSeek := false
+global sp_draggingSeek := false
+global sp_wasPlayingSeek := false
+global sp_lastSeekMs := 0
+global sp_logOn := 1
+global sp_logFile := A_Temp "\splicer.log"
+global sp_isOpen := 0
+global sp_hwnd := 0
+global sp_owner := 0
+global sp_canvas := 0
+global sp_hdc := 0
+global sp_memdc := 0
+global sp_membmp := 0
+global sp_oldbmp := 0
+global sp_waveBrush := 0
+global sp_bgBrush := 0
+global sp_gridPen := 0
+global sp_wavePen := 0
+global sp_playPen := 0
+global sp_selBrush := 0
+global sp_rulerBrush := 0
+global sp_font := 0
+global sp_masterPath := ""
+global sp_sr := 0
+global sp_channels := 1
+global sp_bps := 16
+global sp_dataOff := 0
+global sp_dataSize := 0
+global sp_lenSamples := 0
+global sp_lenMs := 0
+global sp_zoom := 1
+global sp_scroll := 0
+global sp_pxPerSec := 100
+global sp_selStart := 0
+global sp_selEnd := 0
+global sp_cursor := 0
+global sp_loop := 0
+global sp_snapZero := 1
+global sp_crossfadeOn := 1
+global sp_crossfadeMs := 10
+global sp_lastInsertDir := ""
+global sp_lastExportDir := ""
+global sp_levels := []
+global sp_peaksMin := {}
+global sp_peaksMax := {}
+global sp_building := 0
+global sp_buildProg := 0
+global sp_buildTimerOn := 0
+global sp_mouseDown := 0
+global sp_dragMode := ""
+global sp_alias := "audixt_splicer_ui"
+global sp_playing := 0
+global sp_loopTimerOn := 0
+global sp_canvasW := 0
+global sp_canvasH := 0
+global sp_rulerH := 22
+global sp_scrollPos := 0
+global sp_scrollMax := 0
+global sp_clipPath := ""
+global sp_clipLenSamples := 0
+global sp_tmpDir := ""
+global sp_tmpClip := ""
+global sp_tmpOut := ""
+global sp_btnDisableMain := 0
+global sp_seekBar := 0
+global sp_zoomBar := 0
+global sp_zoomMin := 1
+global sp_zoomMax := 10
+global sp_zeroWindow := 200
+global sp_iniLoaded := 0
+global sp_controls := {}
+global sp_keyHook := 0
+global sp_openDelayMs := 15
+global sp_cfms_updating := 0
+Splicer_IsOpen() {
+    global sp_isOpen
+    return sp_isOpen
+}
+Splicer_Open(masterPath) {
+Sp__Log("Splicer_Open start masterPath=" masterPath)
+    global sp_isOpen, sp_masterPath, HiggsDir, MyGuiHwnd, sp_owner, sp_hwnd, sp_canvas, sp_controls, sp_alias
+    global sp_pxPerSec, sp_zoom, sp_zoomBar, sp_snapZero, sp_crossfadeOn, sp_crossfadeMs, sp_lastInsertDir, sp_lastExportDir, iniFile, sp_iniLoaded
+    global sp_edStartMs, sp_edEndMs, sp_edDurMs, sp_edStartSm, sp_edEndSm, sp_edDurSm, sp_loop, sp_snap, sp_cf, sp_cfms, sp_seek, sp_lblTime, sp_scroll
+    if (sp_isOpen)
+        return
+    if (SubStr(masterPath, 2, 1) != ":" && SubStr(masterPath, 1, 2) != "\\")
+        masterPath := HiggsDir "\" masterPath
+    if (!FileExist(masterPath))
+        return
+    sp_masterPath := masterPath
+    if (!Sp__LoadMaster(sp_masterPath))
+        return
+Sp__Log("Sp__LoadMaster ok sr=" sp_sr " bps=" sp_bps " dataOff=" sp_dataOff " dataSize=" sp_dataSize " lenSamples=" sp_lenSamples)
+Sp__LoadIni()
+sp_iniLoaded := 1
+if (sp_pxPerSec + 0 <= 0)
+    sp_pxPerSec := 100
+sp_scroll := 0
+sp_cursor := 0
+sp_selStart := 0
+sp_selEnd := 0
+Gui, 5:Destroy
+Gui, 5:+Owner%MyGuiHwnd% -MaximizeBox -MinimizeBox +Resize +Hwndsp_hwnd
+Gui, 5:+LabelSp__
+sp_owner := MyGuiHwnd
+Sp__EnsureAlias()
+Gui, 5:Margin, 10, 8
+Gui, 5:Font, s9, Segoe UI
+Gui, 5:Add, Text, xm ym w80, Start ms:
+Gui, 5:Add, Edit, x+5 w80 vsp_edStartMs gSp__OnStartEndChange
+Gui, 5:Add, Text, x+10 w65, End ms:
+Gui, 5:Add, Edit, x+5 w80 vsp_edEndMs gSp__OnStartEndChange
+Gui, 5:Add, Text, x+10 w80, Duration ms:
+Gui, 5:Add, Edit, x+5 w90 vsp_edDurMs ReadOnly
+Gui, 5:Add, Text, x+15 w80, Start smp:
+Gui, 5:Add, Edit, x+5 w90 vsp_edStartSm gSp__OnStartEndChange
+Gui, 5:Add, Text, x+10 w65, End smp:
+Gui, 5:Add, Edit, x+5 w90 vsp_edEndSm gSp__OnStartEndChange
+Gui, 5:Add, Text, x+10 w85, Dur smp:
+Gui, 5:Add, Edit, x+5 w90 vsp_edDurSm ReadOnly
+Gui, 5:Add, Checkbox, xm y+6 vsp_loop gSp__OnLoopToggle, Loop
+Gui, 5:Add, Checkbox, x+10 vsp_snap gSp__OnSnapToggle, Snap zero
+Gui, 5:Add, Checkbox, x+10 vsp_cf gSp__OnCFToogle, Crossfade
+Gui, 5:Add, Text, x+6 w70, CF ms:
+Gui, 5:Add, Edit, x+5 w60 vsp_cfms gSp__OnCFMsChange
+Gui, 5:Add, Button, x+15 w80 gSp__PlayPause, Play/Pause
+Gui, 5:Add, Button, x+5 w60 gSp__Stop, Stop
+Gui, 5:Add, Text, x+15 w50, Zoom:
+Gui, 5:Add, Button, x+5 w28 gSp__ZoomOut, -
+Gui, 5:Add, Slider, x+5 w180 vsp_zoomBar Range1-10 ToolTip gSp__ZoomSlide
+Gui, 5:Add, Button, x+5 w28 gSp__ZoomIn, +
+Gui, 5:Add, Button, x+15 w88 gSp__InsertFile, Insert File
+Gui, 5:Add, Button, x+5 w88 gSp__InsertSilence, Insert Silence
+Gui, 5:Add, Button, x+5 w60 gSp__Cut, Cut
+Gui, 5:Add, Button, x+5 w60 gSp__Copy, Copy
+Gui, 5:Add, Button, x+5 w60 gSp__Paste, Paste
+Gui, 5:Add, Button, xm w110 gSp__ReplaceFile, Replace with File
+Gui, 5:Add, Button, x+5 w120 gSp__ExportSel, Export Selection
+Gui, 5:Add, Button, x+5 w90 gSp__Split, Split
+Gui, 5:Add, Button, x+5 w90 gSp__Commit, Commit
+Gui, 5:Add, Button, x+5 w90 gSp__Revert, Revert
+Gui, 5:Add, Text, xm y+6 w80, Position:
+Gui, 5:Add, Slider, x+5 w640 vsp_seek Range0-1000 ToolTip gSp__SeekSlide
+GuiControlGet, sp_hSeek, 5:Hwnd, sp_seek
+OnMessage(0x0114, "Sp__OnScroll")
+SetTimer, __Sp_ThumbPaintKick, -1
+Gui, 5:Add, Text, x+10 w220 vsp_lblTime, 00:00.000 / 00:00.000
+Gui, 5:Add, Text, xm y+6 w850 h310 vsp_canvas
+Gui, 5:Add, Slider, xm w850 vsp_scroll Range0-1000 ToolTip gSp__ScrollSlide
+GuiControl, 5:, sp_zoomBar, %sp_zoom%
+GuiControl, 5:, sp_snap, %sp_snapZero%
+GuiControl, 5:, sp_cf, %sp_crossfadeOn%
+sp_cfms_updating := 1
+GuiControl, 5:, sp_cfms, %sp_crossfadeMs%
+sp_cfms_updating := 0
+GuiControl, 5:, sp_loop, %sp_loop%
+Gui, 5:Show, AutoSize Center, Audio Splicer
+GuiControlGet, sp_canvas, 5:Hwnd, sp_canvas
+ControlGetPos, cx, cy, cw, ch, , ahk_id %sp_canvas%
+sp_canvasW := cw
+sp_canvasH := ch
+Sp__Log("Canvas hwnd=" sp_canvas " w=" sp_canvasW " h=" sp_canvasH)
+Sp__AllocCanvas(sp_canvasW, sp_canvasH)
+Sp__InitGDI()
+Sp__Log("GDI init complete")
+sp_building := 0
+Sp__InstallHooks()
+SetTimer, Sp__UiTick, 33
+Sp__DisableMain(1)
+sp_isOpen := 1
+Sp__UpdateFields()
+Sp__Log("Initial redraw")
+Sp__Redraw()
+
+}
+Sp__DataStart() {
+    return sp_dataOff + 8
+}
+
+
+Splicer_Close(discardChanges := 1) {
+    global sp_isOpen, sp_playing, sp_canvas, sp_hwnd
+    if (!sp_isOpen)
+        return
+    Sp__Stop()
+    Sp__UninstallHooks()
+    Sp__TearDown()
+    Sp__DisableMain(0)
+    Gui, 5:Destroy
+    sp_canvas := 0
+    sp_hwnd := 0
+    sp_isOpen := 0
+}
+Sp__InstallHooks() {
+    OnMessage(0x0201, "Sp__WM_LBUTTONDOWN")
+    OnMessage(0x0202, "Sp__WM_LBUTTONUP")
+    OnMessage(0x0200, "Sp__WM_MOUSEMOVE")
+    OnMessage(0x0100, "Sp__WM_KEYDOWN")
+    OnMessage(0x0005, "Sp__OnResize")
+    OnMessage(0x000F, "Sp__WM_PAINT")
+    OnMessage(0x0014, "Sp__WM_ERASEBKGND")
+}
+Sp__WM_PAINT(wParam, lParam, msg, hwnd) {
+    global sp_canvas
+    if (hwnd = sp_canvas) {
+        VarSetCapacity(ps, 64, 0)
+        hdc := DllCall("BeginPaint", "Ptr", hwnd, "Ptr", &ps, "Ptr")
+        Sp__Redraw()
+        DllCall("EndPaint", "Ptr", hwnd, "Ptr", &ps)
+        return 0
+    }
+}
+
+Sp__UninstallHooks() {
+    OnMessage(0x0201, "")
+    OnMessage(0x0202, "")
+    OnMessage(0x0200, "")
+    OnMessage(0x0100, "")
+    OnMessage(0x0005, "")
+    OnMessage(0x000F, "")
+    OnMessage(0x0014, "")
+    if IsFunc("OnAnyMouseLog")
+        OnMessage(0x0201, "OnAnyMouseLog")
+    if IsFunc("OnAnyMouseLog")
+        OnMessage(0x0202, "OnAnyMouseLog")
+    if IsFunc("OnMainMouseMove")
+        OnMessage(0x0200, "OnMainMouseMove")
+    if IsFunc("OnAnyKeyLog")
+        OnMessage(0x0100, "OnAnyKeyLog")
+}
+Sp__WM_ERASEBKGND(wParam, lParam, msg, hwnd) {
+    global sp_canvas
+    if (hwnd = sp_canvas)
+        return 1
+}
+
+
+Sp__WM_LBUTTONDOWN(wParam, lParam, msg, hwnd) {
+    global sp_canvas, sp_hSeek
+    if (hwnd = sp_hSeek) {
+        x := lParam & 0xFFFF
+        VarSetCapacity(rcThumb, 16, 0)
+        DllCall("SendMessage", "Ptr", sp_hSeek, "UInt", 0x0419, "Ptr", 0, "Ptr", &rcThumb, "UInt")
+        tL := NumGet(rcThumb, 0, "Int")
+        tT := NumGet(rcThumb, 4, "Int")
+        tR := NumGet(rcThumb, 8, "Int")
+        tB := NumGet(rcThumb, 12, "Int")
+        if (x >= tL && x <= tR)
+            return
+        SeekSp_JumpAt(x)
+        return 1
+    }
+    if (hwnd = sp_canvas)
+        return Sp__OnMouse(wParam, lParam, msg, hwnd)
+    if IsFunc("OnAnyMouseLog")
+        return OnAnyMouseLog(wParam, lParam, msg, hwnd)
+}
+__Sp_ThumbPaintKick:
+    if (!sp_hSeek)
+        return
+    r := (0 & 0xFFFF) | ((1000 & 0xFFFF) << 16)
+    SendMessage, 0x0406, 1, %r%,, ahk_id %sp_hSeek%
+    SendMessage, 0x0415, 0, 1,, ahk_id %sp_hSeek%
+    SendMessage, 0x0414, 50, 0,, ahk_id %sp_hSeek%
+    sp_progSetSeek := true
+    SendMessage, 0x0405, 1, 0,, ahk_id %sp_hSeek%
+    sp_progSetSeek := false
+    DllCall("RedrawWindow", "Ptr", sp_hSeek+0, "Ptr", 0, "Ptr", 0, "UInt", 0x0181)
+return
+Sp__OnScroll(wParam, lParam, msg, hwnd) {
+    global sp_hSeek, sp_progSetSeek, sp_draggingSeek, sp_wasPlayingSeek, sp_lastSeekMs
+    global sp_lenMs, sp_lenSamples, sp_sr, sp_cursor, sp_alias
+    if (lParam != sp_hSeek)
+        return
+    if (sp_progSetSeek)
+        return
+    code := wParam & 0xFFFF
+    SendMessage, 0x0400, 0, 0,, ahk_id %sp_hSeek%
+    seekPos := ErrorLevel
+    len := sp_lenMs + 0
+    if (len < 0)
+        len := 0
+    newMs := (len > 0) ? Floor((seekPos / 1000.0) * len) : 0
+    if (newMs < 0)
+        newMs := 0
+    if (newMs >= len && len > 0)
+        newMs := len - 1
+    newSm := (sp_sr > 0) ? Floor((newMs * sp_sr) / 1000.0) : 0
+    if (newSm < 0)
+        newSm := 0
+    if (newSm > sp_lenSamples)
+        newSm := sp_lenSamples
+    if (code = 5) {
+        if (!sp_draggingSeek) {
+            sp_draggingSeek := true
+            mode := Sp__Mode()
+            sp_wasPlayingSeek := (mode = "playing") ? 1 : 0
+            if (sp_wasPlayingSeek) {
+                Sp__MCI("pause " . sp_alias, dummy)
+                Sp__Log("Seek drag start")
+            } else {
+                Sp__Log("Seek drag start idle")
+            }
+        }
+        sp_lastSeekMs := newMs
+        sp_cursor := newSm
+        Sp__MCI("seek " . sp_alias . " to " . newMs, dummy)
+        Sp__UpdateSeek()
+        Sp__UpdateTimeLabel()
+        Sp__Redraw()
+    } else if (code = 4 || code = 8) {
+        sp_lastSeekMs := newMs
+        sp_cursor := newSm
+        if (sp_wasPlayingSeek) {
+            Sp__Log("Seek drag end resume " . newMs)
+            Sp__MCI("play " . sp_alias . " from " . newMs, dummy)
+        } else {
+            Sp__Log("Seek drag end set " . newMs)
+            Sp__MCI("seek " . sp_alias . " to " . newMs, dummy)
+        }
+        Sp__UpdateSeek()
+        Sp__UpdateTimeLabel()
+        Sp__Redraw()
+        sp_draggingSeek := false
+        sp_wasPlayingSeek := false
+    }
+}
+SeekSp_JumpAt(xClient) {
+    global sp_hSeek, sp_alias, sp_progSetSeek, sp_lenMs, sp_lenSamples, sp_sr, sp_cursor
+    VarSetCapacity(rcChan, 16, 0)
+    DllCall("SendMessage", "Ptr", sp_hSeek, "UInt", 0x041A, "Ptr", 0, "Ptr", &rcChan, "UInt")
+    cL := NumGet(rcChan, 0, "Int")
+    cR := NumGet(rcChan, 8, "Int")
+    cw := cR - cL
+    if (cw < 1)
+        return
+    VarSetCapacity(rcThumb, 16, 0)
+    DllCall("SendMessage", "Ptr", sp_hSeek, "UInt", 0x0419, "Ptr", 0, "Ptr", &rcThumb, "UInt")
+    tL := NumGet(rcThumb, 0, "Int")
+    tR := NumGet(rcThumb, 8, "Int")
+    tW := tR - tL
+    if (tW < 1)
+        tW := 1
+    travel := cw - tW
+    if (travel < 1)
+        travel := 1
+    posPix := xClient - cL - Floor(tW / 2)
+    if (posPix < 0)
+        posPix := 0
+    if (posPix > travel)
+        posPix := travel
+    pct := Floor((posPix * 1000.0) / travel)
+    if (pct < 0)
+        pct := 0
+    if (pct > 1000)
+        pct := 1000
+    sp_progSetSeek := true
+    SendMessage, 0x0405, 1, %pct%,, ahk_id %sp_hSeek%
+    sp_progSetSeek := false
+    len := sp_lenMs + 0
+    newMs := (len > 0) ? Floor((pct / 1000.0) * len) : 0
+    if (newMs < 0)
+        newMs := 0
+    if (newMs >= len && len > 0)
+        newMs := len - 1
+    newSm := (sp_sr > 0) ? Floor((newMs * sp_sr) / 1000.0) : 0
+    if (newSm < 0)
+        newSm := 0
+    if (newSm > sp_lenSamples)
+        newSm := sp_lenSamples
+    mode := Sp__Mode()
+    sp_cursor := newSm
+    if (mode = "playing") {
+        Sp__Log("Seek click resume " . newMs)
+        Sp__MCI("play " . sp_alias . " from " . newMs, dummy)
+    } else {
+        Sp__Log("Seek click set " . newMs)
+        Sp__MCI("seek " . sp_alias . " to " . newMs, dummy)
+    }
+    Sp__UpdateSeek()
+    Sp__UpdateTimeLabel()
+    Sp__Redraw()
+}
+Sp__Mode() {
+    global sp_alias
+    VarSetCapacity(_m, 64, 0)
+    r := DllCall("winmm\mciSendStringW","WStr","status " . sp_alias . " mode","Str",_m,"UInt",64,"Ptr",0)
+    return _m
+}
+
+
+Sp__WM_LBUTTONUP(wParam, lParam, msg, hwnd) {
+    global sp_canvas
+    if (hwnd = sp_canvas)
+        return Sp__OnMouseUp(wParam, lParam, msg, hwnd)
+    if IsFunc("OnAnyMouseLog")
+        return OnAnyMouseLog(wParam, lParam, msg, hwnd)
+}
+
+Sp__WM_MOUSEMOVE(wParam, lParam, msg, hwnd) {
+    global sp_canvas
+    if (hwnd = sp_canvas)
+        return Sp__OnMouseMove(wParam, lParam, msg, hwnd)
+    if IsFunc("OnAnyMouseLog")
+        return OnAnyMouseLog(wParam, lParam, msg, hwnd)
+}
+
+Sp__WM_KEYDOWN(wParam, lParam, msg, hwnd) {
+    global sp_hwnd
+    if (hwnd = sp_hwnd)
+        return Sp__OnKey(wParam, lParam, msg, hwnd)
+    if IsFunc("OnAnyKeyLog")
+        return OnAnyKeyLog(wParam, lParam, msg, hwnd)
+}
+
+Splicer_Commit() {
+    if (!Sp__CommitBuild())
+        return 0
+    return 1
+}
+
+Sp__LoadIni() {
+    global iniFile, sp_zoom, sp_snapZero, sp_crossfadeMs, sp_crossfadeOn, sp_lastInsertDir, sp_lastExportDir
+    IniRead, v1, %iniFile%, Splicer, Zoom, 3
+    IniRead, v2, %iniFile%, Splicer, SnapToZeroCross, 1
+    IniRead, v3, %iniFile%, Splicer, CrossfadeMs, 10
+    IniRead, v4, %iniFile%, Splicer, LastInsertDir,
+    IniRead, v5, %iniFile%, Splicer, LastExportDir,
+    IniRead, v6, %iniFile%, Splicer, CrossfadeOn, 1
+    if (v1 = "ERROR") || (v1 = "")
+        v1 := 3
+    if (v2 = "ERROR") || (v2 = "")
+        v2 := 1
+    if (v3 = "ERROR") || (v3 = "")
+        v3 := 10
+    if (v6 = "ERROR") || (v6 = "")
+        v6 := 1
+    sp_zoom := v1 + 0
+    if (sp_zoom < 1)
+        sp_zoom := 1
+    if (sp_zoom > 10)
+        sp_zoom := 10
+    sp_snapZero := v2 + 0
+    sp_crossfadeMs := v3 + 0
+    if (sp_crossfadeMs < 0)
+        sp_crossfadeMs := 0
+    sp_lastInsertDir := (v4 = "ERROR") ? "" : v4
+    sp_lastExportDir := (v5 = "ERROR") ? "" : v5
+    sp_crossfadeOn := v6 + 0
+}
+Sp__Gate(label, minMs) {
+    global sp_gate
+    now := A_TickCount + 0
+    last := 0
+    if (IsObject(sp_gate) && sp_gate.HasKey(label))
+        last := sp_gate[label]
+    if (now - last >= minMs) {
+        sp_gate[label] := now
+        return 1
+    }
+    return 0
+}
+
+Sp__MaybeLogDiag(reason) {
+    global sp_masterPath, sp_canvasW, sp_canvasH, sp_memdc, sp_sr, sp_bps, sp_dataOff, sp_dataSize, sp_lenSamples, sp_zoom, sp_pxPerSec, sp_scroll
+    global sp_diag_last_tick, sp_diag_last_sig, sp_diag_min_ms
+    now := A_TickCount + 0
+    sig := sp_masterPath "|" sp_canvasW "x" sp_canvasH "|" sp_memdc "|" sp_sr "|" sp_bps "|" sp_dataOff "|" sp_dataSize "|" sp_lenSamples "|" sp_zoom "|" sp_pxPerSec "|" sp_scroll
+    if (sig != sp_diag_last_sig || now - sp_diag_last_tick >= sp_diag_min_ms) {
+        Sp__Log("WaveDiag " reason " path=" sp_masterPath " canvas=" sp_canvasW "x" sp_canvasH " memdc=" sp_memdc " sr=" sp_sr " bps=" sp_bps " off=" sp_dataOff " size=" sp_dataSize " lenSm=" sp_lenSamples " zoom=" sp_zoom " pps=" sp_pxPerSec " scroll=" sp_scroll)
+        sp_diag_last_sig := sig
+        sp_diag_last_tick := now
+    }
+}
+
+Sp__SaveIni() {
+    global iniFile, sp_zoom, sp_snapZero, sp_crossfadeMs, sp_lastInsertDir, sp_lastExportDir, sp_crossfadeOn
+    IniWrite, %sp_zoom%, %iniFile%, Splicer, Zoom
+    IniWrite, %sp_snapZero%, %iniFile%, Splicer, SnapToZeroCross
+    IniWrite, %sp_crossfadeMs%, %iniFile%, Splicer, CrossfadeMs
+    IniWrite, %sp_lastInsertDir%, %iniFile%, Splicer, LastInsertDir
+    IniWrite, %sp_lastExportDir%, %iniFile%, Splicer, LastExportDir
+    IniWrite, %sp_crossfadeOn%, %iniFile%, Splicer, CrossfadeOn
+}
+
+Sp__DisableMain(on) {
+    global
+    if (on) {
+        GuiControl, Disable, BtnGen
+        GuiControl, Disable, BtnAppendMaster
+        GuiControl, Disable, BtnPrependMaster
+        GuiControl, Disable, BtnUndoAppend
+    } else {
+        GuiControl, Enable, BtnGen
+        CheckAppendButton()
+        UpdateUndoButton()
+    }
+}
+
+Sp__LoadMaster(path) {
+    global sp_sr, sp_channels, sp_bps, sp_dataOff, sp_dataSize, sp_lenSamples, sp_lenMs
+    ok := WavReadInfo(path, fmt, off, size, extra)
+    if (!ok)
+        return 0
+    if (fmt.audioFormat != 1)
+        return 0
+    if (fmt.channels != 1)
+        return 0
+    if (fmt.bitsPerSample != 16)
+        return 0
+    sp_sr := fmt.sampleRate + 0
+    sp_channels := fmt.channels + 0
+    sp_bps := fmt.bitsPerSample + 0
+    sp_dataOff := off + 0
+    sp_dataSize := size + 0
+    bytesPerSample := sp_bps // 8
+    sp_lenSamples := Floor(sp_dataSize / bytesPerSample)
+    sp_lenMs := Floor((sp_lenSamples * 1000.0) / sp_sr)
+    Sp__Log("LoadMaster sr=" sp_sr " ch=" sp_channels " bps=" sp_bps " off=" sp_dataOff " size=" sp_dataSize " lenSm=" sp_lenSamples)
+    Sp__MaybeLogDiag("LoadMaster")
+    return 1
+}
+
+
+Sp__InitGDI() {
+    global sp_waveBrush, sp_bgBrush, sp_gridPen, sp_wavePen, sp_playPen, sp_selBrush, sp_rulerBrush, sp_font
+    c1 := 0x101010
+    c2 := 0xFFFFFF
+    c3 := 0x303030
+    c4 := 0xFF4040
+    c5 := 0xD0D0D0
+    hDC := DllCall("GetDC", "Ptr", 0, "Ptr")
+    sp_font := DllCall("CreateFont", "Int", 16, "Int", 0, "Int", 0, "Int", 0, "Int", 400, "UInt", 0, "UInt", 0, "UInt", 0, "UInt", 1, "UInt", 0, "UInt", 2, "UInt", 2, "UInt", 0, "Str", "Segoe UI", "Ptr")
+    sp_bgBrush := DllCall("CreateSolidBrush", "UInt", c1, "Ptr")
+    sp_waveBrush := DllCall("CreateSolidBrush", "UInt", c2, "Ptr")
+    sp_gridPen := DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", c3, "Ptr")
+    sp_wavePen := DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", c2, "Ptr")
+    sp_playPen := DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", c4, "Ptr")
+    sp_rulerBrush := DllCall("CreateSolidBrush", "UInt", 0x202020, "Ptr")
+    sp_selBrush := DllCall("CreateHatchBrush", "Int", 2, "UInt", c5, "Ptr")
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", hDC)
+}
+
+Sp__FreeGDI() {
+    global sp_waveBrush, sp_bgBrush, sp_gridPen, sp_wavePen, sp_playPen, sp_selBrush, sp_rulerBrush, sp_font
+    if (sp_waveBrush) {
+        DllCall("DeleteObject", "Ptr", sp_waveBrush), sp_waveBrush := 0
+    }
+    if (sp_bgBrush) {
+        DllCall("DeleteObject", "Ptr", sp_bgBrush), sp_bgBrush := 0
+    }
+    if (sp_gridPen) {
+        DllCall("DeleteObject", "Ptr", sp_gridPen), sp_gridPen := 0
+    }
+    if (sp_wavePen) {
+        DllCall("DeleteObject", "Ptr", sp_wavePen), sp_wavePen := 0
+    }
+    if (sp_playPen) {
+        DllCall("DeleteObject", "Ptr", sp_playPen), sp_playPen := 0
+    }
+    if (sp_selBrush) {
+        DllCall("DeleteObject", "Ptr", sp_selBrush), sp_selBrush := 0
+    }
+    if (sp_rulerBrush) {
+        DllCall("DeleteObject", "Ptr", sp_rulerBrush), sp_rulerBrush := 0
+    }
+    if (sp_font) {
+        DllCall("DeleteObject", "Ptr", sp_font), sp_font := 0
+    }
+}
+Sp__DrawViewport() {
+    global sp_memdc, sp_canvasW, sp_canvasH, sp_rulerH, sp_wavePen, sp_selBrush, sp_playPen
+    global sp_masterPath, sp_dataOff, sp_bps, sp_sr, sp_zoom, sp_pxPerSec, sp_scroll, sp_lenSamples
+    global sp_selStart, sp_selEnd, sp_cursor
+    if (sp_canvasW < 1 || sp_canvasH < 1) {
+        Sp__MaybeLogDiag("CanvasZero")
+        return
+    }
+    hOldPen := DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_wavePen, "Ptr")
+    midY := sp_rulerH + (sp_canvasH - sp_rulerH) // 2
+    scaleY := (sp_canvasH - sp_rulerH) / 2.0 / 32768.0
+    secPerPx := 1.0 / (sp_pxPerSec * sp_zoom)
+    sPerPx := Ceil(secPerPx * sp_sr)
+    if (sPerPx < 1)
+        sPerPx := 1
+    bytesPerSample := sp_bps // 8
+    bufSize := sPerPx * bytesPerSample
+    if (bufSize <= 0) {
+        if (Sp__Gate("bufsize_zero", 1000))
+            Sp__MaybeLogDiag("BufSizeZero")
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", hOldPen)
+        return
+    }
+    f := FileOpen(sp_masterPath, "r")
+    if (!IsObject(f)) {
+        if (Sp__Gate("file_open_fail", 1500))
+            Sp__MaybeLogDiag("FileOpenFail")
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", hOldPen)
+        return
+    }
+    if (sp_lenSamples <= 0) {
+        if (Sp__Gate("len_zero", 1500))
+            Sp__MaybeLogDiag("LenSamplesZero")
+        f.Close()
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", hOldPen)
+        return
+    }
+    VarSetCapacity(buf, bufSize, 0)
+    startS := sp_scroll
+    startByte := Sp__DataStart() + (startS * bytesPerSample)
+    if (startByte < 0)
+        startByte := 0
+    f.Pos := startByte
+    drewAny := 0
+    Loop, %sp_canvasW% {
+        s0 := startS + (A_Index - 1) * sPerPx
+        if (s0 >= sp_lenSamples)
+            break
+        r := f.RawRead(buf, bufSize)
+if (!__sp_logged_first && r > 0) {
+    __sp_logged_first := 1
+    Sp__Log("Draw first col ok r=" r " bufSize=" bufSize " startByte=" startByte " sPerPx=" sPerPx)
+}
+        if (r <= 0) {
+            if (Sp__Gate("rawread_zero", 1000))
+                Sp__Log("WaveReadZero idx=" A_Index " pos=" f.Pos " need=" bufSize)
+            break
+        }
+        cnt := Floor(r / bytesPerSample)
+        if (cnt < 1) {
+            if (Sp__Gate("cnt_zero", 1000))
+                Sp__Log("WaveCntZero idx=" A_Index " r=" r " bps=" bytesPerSample)
+            break
+        }
+        minV := 32767
+        maxV := -32768
+        Loop, %cnt% {
+            v := NumGet(buf, (A_Index-1)*bytesPerSample, "Short")
+            if (v < minV)
+                minV := v
+            if (v > maxV)
+                maxV := v
+        }
+        y1 := midY - Floor(maxV * scaleY)
+        y2 := midY - Floor(minV * scaleY)
+        DllCall("MoveToEx", "Ptr", sp_memdc, "Int", (A_Index - 1), "Int", y1, "Ptr", 0)
+        DllCall("LineTo", "Ptr", sp_memdc, "Int", (A_Index - 1), "Int", y2)
+        drewAny := 1
+    }
+    f.Close()
+    if (!drewAny) {
+        if (Sp__Gate("draw_none", 1200))
+            Sp__MaybeLogDiag("NoColumnsDrawn")
+    }
+    if (sp_selEnd > sp_selStart) {
+        x1 := Sp__SampleToPixel(sp_selStart)
+        x2 := Sp__SampleToPixel(sp_selEnd)
+        if (x1 < 0)
+            x1 := 0
+        if (x2 > sp_canvasW)
+            x2 := sp_canvasW
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_selBrush)
+        DllCall("PatBlt", "Ptr", sp_memdc, "Int", x1, "Int", sp_rulerH, "Int", x2 - x1, "Int", sp_canvasH - sp_rulerH, "UInt", 0x00F00021)
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_wavePen)
+    }
+    cx := Sp__SampleToPixel(sp_cursor)
+    if (cx >= 0 && cx <= sp_canvasW) {
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_playPen)
+        DllCall("MoveToEx", "Ptr", sp_memdc, "Int", cx, "Int", sp_rulerH, "Ptr", 0)
+        DllCall("LineTo", "Ptr", sp_memdc, "Int", cx, "Int", sp_canvasH)
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_wavePen)
+    }
+    DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", hOldPen)
+}
+
+Sp__AllocCanvas(w, h) {
+    global sp_memdc, sp_membmp, sp_oldbmp
+    hdc := DllCall("GetDC", "Ptr", 0, "Ptr")
+    if (!sp_memdc)
+        sp_memdc := DllCall("CreateCompatibleDC", "Ptr", hdc, "Ptr")
+    if (sp_membmp) {
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_oldbmp)
+        DllCall("DeleteObject", "Ptr", sp_membmp)
+        sp_membmp := 0
+    }
+    sp_membmp := DllCall("CreateCompatibleBitmap", "Ptr", hdc, "Int", w, "Int", h, "Ptr")
+    sp_oldbmp := DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_membmp, "Ptr")
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", hdc)
+    Sp__Log("CanvasAlloc " w "x" h " memdc=" sp_memdc " bmp=" sp_membmp)
+}
+
+Sp__FreeCanvas() {
+    global sp_memdc, sp_membmp, sp_oldbmp
+    if (sp_memdc) {
+        if (sp_membmp) {
+            DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_oldbmp)
+            DllCall("DeleteObject", "Ptr", sp_membmp)
+        }
+        DllCall("DeleteDC", "Ptr", sp_memdc)
+    }
+    sp_memdc := 0
+    sp_membmp := 0
+    sp_oldbmp := 0
+}
+
+Sp__OnResize(wParam, lParam, msg, hwnd) {
+    global sp_hwnd, sp_canvas, sp_canvasW, sp_canvasH
+    if (hwnd != sp_hwnd)
+        return
+    if (!sp_canvas)
+        return
+    ControlGetPos, cx, cy, cw, ch, , ahk_id %sp_canvas%
+    if (cw = sp_canvasW && ch = sp_canvasH)
+        return
+    sp_canvasW := cw
+    sp_canvasH := ch
+    Sp__Log("Resize " sp_canvasW "x" sp_canvasH)
+    SetTimer, Sp__ResizeRedraw, -30
+}
+
+
+Sp__ResizeRedraw:
+    if (!sp_canvasW || !sp_canvasH)
+        return
+    Sp__AllocCanvas(sp_canvasW, sp_canvasH)
+    Sp__Redraw()
+return
+
+Sp__UiTick:
+    if (!sp_isOpen)
+        return
+    global sp_playing, sp_alias, sp_sr, sp_cursor, sp_canvasW
+    global sp_scroll, sp_lenSamples
+    if (sp_playing) {
+        VarSetCapacity(_mode, 32, 0)
+        r1 := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " mode","Str",_mode,"UInt",32,"Ptr",0)
+        if (r1 = 0 && (_mode = "playing")) {
+            VarSetCapacity(_pos, 64, 0)
+            r2 := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " position","Str",_pos,"UInt",64,"Ptr",0)
+            if (r2 = 0 && StrLen(_pos) > 0) {
+                curMs := _pos + 0
+                s := Floor((curMs * sp_sr) / 1000.0)
+                if (s < 0)
+                    s := 0
+                if (s > sp_lenSamples)
+                    s := sp_lenSamples
+                sp_cursor := s
+                if (sp_canvasW > 0) {
+                    cx := Sp__SampleToPixel(sp_cursor)
+                    if (cx < 50) {
+                        spanSm := Floor((sp_canvasW * sp_sr) / (sp_zoom * sp_pxPerSec))
+                        sp_scroll := sp_cursor - Floor(spanSm / 4)
+                        if (sp_scroll < 0)
+                            sp_scroll := 0
+                    } else if (cx > sp_canvasW - 50) {
+                        spanSm := Floor((sp_canvasW * sp_sr) / (sp_zoom * sp_pxPerSec))
+                        sp_scroll := sp_cursor - Floor(spanSm * 3 / 4)
+                        if (sp_scroll < 0)
+                            sp_scroll := 0
+                        if (sp_scroll > sp_lenSamples)
+                            sp_scroll := sp_lenSamples
+                    }
+                }
+                Sp__UpdateSeek()
+                Sp__Redraw()
+            }
+        } else {
+            sp_playing := 0
+        }
+    }
+    Sp__UpdateTimeLabel()
+    return
+
+
+Sp__OnKey(wParam, lParam, msg, hwnd) {
+    global sp_hwnd
+    if (hwnd != sp_hwnd)
+        return
+    vk := wParam & 0xFF
+    ctrl := GetKeyState("Ctrl","P")
+    sh := GetKeyState("Shift","P")
+    alt := GetKeyState("Alt","P")
+    if (vk = 0x20) {
+        Gosub, Sp__PlayPause
+        return 0
+    }
+    if (vk = 0x4C) {
+        Sp__ToggleLoop()
+        return 0
+    }
+if (ctrl && (vk = 0xBB || vk = 0x6B)) {
+    Gosub, Sp__ZoomIn
+    return 0
+}
+if (ctrl && (vk = 0xBD || vk = 0x6D)) {
+    Gosub, Sp__ZoomOut
+    return 0
+}
+    if (vk = 0x25) {
+        Sp__Nudge(sh, alt, -1)
+        return 0
+    }
+    if (vk = 0x27) {
+        Sp__Nudge(sh, alt, 1)
+        return 0
+    }
+}
+
+Sp__Nudge(sh, alt, dir) {
+    global sp_cursor, sp_selStart, sp_selEnd, sp_lenSamples, sp_sr, sp_snapZero
+    step := 1
+    if (alt)
+        step := 10
+    if (sh) {
+        if (dir < 0) {
+            sp_selStart := Sp__ClampSample(sp_selStart - step)
+            if (sp_selStart > sp_selEnd)
+                sp_selStart := sp_selEnd
+        } else {
+            sp_selEnd := Sp__ClampSample(sp_selEnd + step)
+            if (sp_selEnd < sp_selStart)
+                sp_selEnd := sp_selStart
+        }
+        if (sp_snapZero)
+            Sp__SnapSelection()
+    } else {
+        sp_cursor := Sp__ClampSample(sp_cursor + dir*step)
+        if (sp_snapZero)
+            sp_cursor := Sp__SnapNear(sp_cursor)
+    }
+    Sp__UpdateFields()
+    Sp__Redraw()
+}
+
+Sp__OnMouse(wParam, lParam, msg, hwnd) {
+    global sp_canvas, sp_mouseDown, sp_dragMode
+    if (hwnd != sp_canvas)
+        return
+    sp_mouseDown := 1
+    x := lParam & 0xFFFF
+    y := (lParam >> 16) & 0xFFFF
+    Sp__MouseDownAt(x, y)
+}
+
+Sp__OnMouseUp(wParam, lParam, msg, hwnd) {
+    global sp_canvas, sp_mouseDown, sp_dragMode
+    if (hwnd != sp_canvas)
+        return
+    sp_mouseDown := 0
+    sp_dragMode := ""
+    Sp__UpdateFields()
+    Sp__Redraw()
+}
+
+Sp__OnMouseMove(wParam, lParam, msg, hwnd) {
+    global sp_canvas, sp_mouseDown
+    if (hwnd != sp_canvas)
+        return
+    x := lParam & 0xFFFF
+    y := (lParam >> 16) & 0xFFFF
+    if (sp_mouseDown)
+        Sp__MouseDragAt(x, y)
+}
+
+Sp__MouseDownAt(x, y) {
+    global sp_rulerH, sp_canvasW, sp_selStart, sp_selEnd, sp_dragMode, sp_cursor
+    if (y <= sp_rulerH) {
+        return
+    }
+    s := Sp__PixelToSample(x)
+    if (Sp__NearSample(s, sp_selStart)) {
+        sp_dragMode := "start"
+    } else if (Sp__NearSample(s, sp_selEnd)) {
+        sp_dragMode := "end"
+    } else {
+        sp_selStart := s
+        sp_selEnd := s
+        sp_cursor := s
+        sp_dragMode := "range"
+    }
+    Sp__UpdateFields()
+    Sp__Redraw()
+}
+
+Sp__MouseDragAt(x, y) {
+    global sp_dragMode, sp_selStart, sp_selEnd, sp_cursor, sp_snapZero
+    s := Sp__PixelToSample(x)
+    if (sp_dragMode = "start") {
+        sp_selStart := Sp__ClampSample(s)
+        if (sp_selStart > sp_selEnd)
+            sp_selStart := sp_selEnd
+        if (sp_snapZero)
+            Sp__SnapSelection()
+    } else if (sp_dragMode = "end") {
+        sp_selEnd := Sp__ClampSample(s)
+        if (sp_selEnd < sp_selStart)
+            sp_selEnd := sp_selStart
+        if (sp_snapZero)
+            Sp__SnapSelection()
+    } else if (sp_dragMode = "range") {
+        sp_selEnd := Sp__ClampSample(s)
+        if (sp_snapZero)
+            Sp__SnapSelection()
+    }
+    sp_cursor := s
+    Sp__UpdateFields()
+    Sp__Redraw()
+}
+
+Sp__NearSample(s, t) {
+    d := Abs(s - t)
+    return (d <= 100) ? 1 : 0
+}
+
+Sp__PixelToSample(x) {
+    global sp_scroll, sp_zoom, sp_sr, sp_pxPerSec, sp_canvasW, sp_rulerH, sp_lenSamples
+    w := sp_canvasW
+    leftS := sp_scroll
+    secPerPx := 1.0 / (sp_pxPerSec * sp_zoom)
+    s := leftS + Floor((x * secPerPx) * sp_sr)
+    return Sp__ClampSample(s)
+}
+
+Sp__SampleToPixel(s) {
+    global sp_scroll, sp_zoom, sp_sr, sp_pxPerSec
+    secPerPx := 1.0 / (sp_pxPerSec * sp_zoom)
+    px := Floor(((s - sp_scroll) / sp_sr) / secPerPx)
+    return px
+}
+
+Sp__ClampSample(s) {
+    global sp_lenSamples
+    if (s < 0)
+        s := 0
+    if (s > sp_lenSamples)
+        s := sp_lenSamples
+    return s
+}
+
+Sp__UpdateFields() {
+    global sp_selStart, sp_selEnd, sp_sr
+    stMs := Floor((sp_selStart * 1000.0) / sp_sr)
+    enMs := Floor((sp_selEnd * 1000.0) / sp_sr)
+    duSm := sp_selEnd - sp_selStart
+    duMs := enMs - stMs
+    GuiControl, 5:, sp_edStartMs, %stMs%
+    GuiControl, 5:, sp_edEndMs, %enMs%
+    GuiControl, 5:, sp_edDurMs, %duMs%
+    GuiControl, 5:, sp_edStartSm, %sp_selStart%
+    GuiControl, 5:, sp_edEndSm, %sp_selEnd%
+    GuiControl, 5:, sp_edDurSm, %duSm%
+    Sp__UpdateSeek()
+}
+
+Sp__UpdateTimeLabel() {
+    global sp_cursor, sp_lenSamples, sp_sr
+    curMs := Floor((sp_cursor * 1000.0) / sp_sr)
+    totalMs := Floor((sp_lenSamples * 1000.0) / sp_sr)
+    s1 := Sp__FmtMs(curMs)
+    s2 := Sp__FmtMs(totalMs)
+    GuiControl, 5:, sp_lblTime, % s1 " / " s2
+}
+
+Sp__FmtMs(ms) {
+    t := ms + 0
+    if (t < 0)
+        t := 0
+    sec := Floor(t/1000)
+    m := Floor(sec/60)
+    s := Mod(sec, 60)
+    ms2 := Mod(t, 1000)
+    return Format("{:02}:{:02}.{:03}", m, s, ms2)
+}
+
+Sp__OnStartEndChange:
+    Gui, 5:Submit, NoHide
+    global sp_edStartMs, sp_edEndMs, sp_edStartSm, sp_edEndSm, sp_selStart, sp_selEnd, sp_sr, sp_snapZero
+    st := sp_edStartSm + 0
+    en := sp_edEndSm + 0
+    if (st < 0)
+        st := 0
+    if (en < st)
+        en := st
+    sp_selStart := Sp__ClampSample(st)
+    sp_selEnd := Sp__ClampSample(en)
+    if (sp_snapZero)
+        Sp__SnapSelection()
+    Sp__UpdateFields()
+    Sp__Redraw()
+return
+
+Sp__OnLoopToggle:
+    Gui, 5:Submit, NoHide
+    global sp_loop
+return
+
+Sp__OnSnapToggle:
+    Gui, 5:Submit, NoHide
+    global sp_snapZero
+    if (sp_snapZero)
+        Sp__SnapSelection()
+    Sp__UpdateFields()
+    Sp__Redraw()
+return
+
+Sp__OnCFToogle:
+    Gui, 5:Submit, NoHide
+return
+
+Sp__OnCFMsChange:
+    global sp_crossfadeMs, sp_cfms_updating
+    if (sp_cfms_updating)
+        return
+    GuiControlGet, val, 5:, sp_cfms
+    v := val + 0
+    if (v < 0)
+        v := 0
+    if (v != sp_crossfadeMs) {
+        sp_crossfadeMs := v
+        sp_cfms_updating := 1
+        GuiControl, 5:, sp_cfms, %sp_crossfadeMs%
+        sp_cfms_updating := 0
+    }
+return
+
+Sp__ZoomIn:
+    global sp_zoom
+    if (sp_zoom < 10)
+        sp_zoom++
+    GuiControl, 5:, sp_zoomBar, %sp_zoom%
+    Sp__Redraw()
+return
+
+Sp__ZoomOut:
+    global sp_zoom
+    if (sp_zoom > 1)
+        sp_zoom--
+    GuiControl, 5:, sp_zoomBar, %sp_zoom%
+    Sp__Redraw()
+return
+
+Sp__ZoomSlide:
+    Gui, 5:Submit, NoHide
+    global sp_zoom, sp_zoomBar
+    sp_zoom := sp_zoomBar + 0
+    if (sp_zoom < 1)
+        sp_zoom := 1
+    if (sp_zoom > 10)
+        sp_zoom := 10
+    Sp__Redraw()
+return
+
+
+Sp__SeekSlide:
+    if (sp_progSetSeek)
+        return
+    Gui, 5:Submit, NoHide
+    global sp_seek, sp_lenSamples, sp_cursor, sp_sr
+    p := sp_seek + 0
+    if (p < 0)
+        p := 0
+    if (p > 1000)
+        p := 1000
+    s := Floor((p/1000.0) * sp_lenSamples)
+    if (s < 0)
+        s := 0
+    if (s > sp_lenSamples)
+        s := sp_lenSamples
+    sp_cursor := s
+    Sp__Redraw()
+return
+
+Sp__ScrollSlide:
+    Gui, 5:Submit, NoHide
+    global sp_scroll, sp_scrollMax, sp_lenSamples, sp_scrollPos
+    pos := sp_scroll + 0
+    s := Floor((pos/1000.0) * sp_lenSamples)
+    sp_scroll := Sp__ClampSample(s)
+    Sp__Redraw()
+return
+
+Sp__UpdateSeek() {
+    global sp_cursor, sp_lenSamples
+    if (sp_lenSamples <= 0)
+        return
+    p := Floor((sp_cursor*1000.0)/sp_lenSamples)
+    if (p < 0)
+        p := 0
+    if (p > 1000)
+        p := 1000
+    GuiControl, 5:, sp_seek, %p%
+}
+
+Sp__SnapSelection() {
+    global sp_selStart, sp_selEnd
+    sp_selStart := Sp__SnapNear(sp_selStart)
+    sp_selEnd := Sp__SnapNear(sp_selEnd)
+}
+
+Sp__SnapNear(s) {
+    global sp_zeroWindow
+    return Sp__FindZeroCrossAround(s, sp_zeroWindow)
+}
+
+Sp__FindZeroCrossAround(s, win) {
+    global sp_masterPath, sp_dataOff, sp_dataSize, sp_bps
+    bytesPerSample := sp_bps // 8
+    f := FileOpen(sp_masterPath, "r")
+    if (!IsObject(f))
+        return s
+    half := win
+    a := s - half
+    if (a < 1)
+        a := 1
+    b := s + half
+    maxSm := Floor(sp_dataSize/bytesPerSample)-2
+    if (b > maxSm)
+        b := maxSm
+    best := s
+    f.Pos := Sp__DataStart() + (a * bytesPerSample)
+    last := 0
+    VarSetCapacity(buf, bytesPerSample, 0)
+    idx := a
+    while (idx <= b) {
+        r := f.RawRead(buf, bytesPerSample)
+        if (r < bytesPerSample)
+            break
+        v := NumGet(buf, 0, "Short")
+        if (idx > a) {
+            if ((last < 0 && v >= 0) || (last > 0 && v <= 0)) {
+                best := idx
+                break
+            }
+        }
+        last := v
+        idx++
+    }
+    f.Close()
+    return best
+}
+
+Sp__BuildPeakCacheStart() {
+    global sp_building, sp_peaksMin, sp_peaksMax, sp_levels, sp_buildProg
+    sp_levels := [128,512,2048,8192]
+    sp_peaksMin := {}
+    sp_peaksMax := {}
+    sp_buildProg := 0
+    sp_building := 0
+}
+Sp__BuildPeaksPump:
+return
+
+Sp__BuildPeaksPump_Impl() {
+    return
+}
+Sp__Redraw() {
+    global sp_memdc, sp_canvas, sp_canvasW, sp_canvasH, sp_bgBrush, sp_wavePen, sp_playPen, sp_selBrush, sp_rulerBrush, sp_font
+    global sp_scroll, sp_zoom, sp_sr, sp_pxPerSec, sp_selStart, sp_selEnd, sp_cursor, sp_lenSamples, sp_peaksMin, sp_peaksMax, sp_levels, sp_building, sp_buildProg, sp_rulerH
+    if (!sp_memdc || sp_canvasW < 1 || sp_canvasH < 1) {
+        Sp__MaybeLogDiag("NoCanvasOrDC")
+        return
+    }
+    DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_bgBrush)
+    DllCall("PatBlt", "Ptr", sp_memdc, "Int", 0, "Int", 0, "Int", sp_canvasW, "Int", sp_canvasH, "UInt", 0x00F00021)
+    DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_rulerBrush)
+    DllCall("PatBlt", "Ptr", sp_memdc, "Int", 0, "Int", 0, "Int", sp_canvasW, "Int", sp_rulerH, "UInt", 0x00F00021)
+    if (sp_building) {
+        txt := "Building peaks... " sp_buildProg "%"
+        hOldFont := DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", sp_font, "Ptr")
+        DllCall("SetBkMode", "Ptr", sp_memdc, "Int", 1)
+        DllCall("SetTextColor", "Ptr", sp_memdc, "UInt", 0xFFFFFF)
+        VarSetCapacity(rc, 16, 0)
+        NumPut(0, rc, 0, "Int")
+        NumPut(0, rc, 4, "Int")
+        NumPut(sp_canvasW, rc, 8, "Int")
+        NumPut(sp_canvasH, rc, 12, "Int")
+        DllCall("DrawText", "Ptr", sp_memdc, "Str", txt, "Int", StrLen(txt), "Ptr", &rc, "UInt", 0x00000004)
+        DllCall("SelectObject", "Ptr", sp_memdc, "Ptr", hOldFont)
+        if (Sp__Gate("peaks_building", 2000))
+            Sp__MaybeLogDiag("PeaksBuilding")
+    } else {
+        Sp__DrawViewport()
+    }
+    hdc := DllCall("GetDC", "Ptr", sp_canvas, "Ptr")
+    if (!hdc) {
+        Sp__MaybeLogDiag("GetDCFail")
+        return
+    }
+    DllCall("BitBlt", "Ptr", hdc, "Int", 0, "Int", 0, "Int", sp_canvasW, "Int", sp_canvasH, "Ptr", sp_memdc, "Int", 0, "Int", 0, "UInt", 0x00CC0020)
+    DllCall("ReleaseDC", "Ptr", sp_canvas, "Ptr", hdc)
+}
+
+
+Sp__TearDown() {
+    Sp__FreeCanvas()
+    Sp__FreeGDI()
+    Sp__SaveIni()
+}
+
+Sp__Stop:
+    Sp__Stop()
+return
+Sp__EnsureAlias() {
+    global sp_alias
+    if (sp_alias = "" or StrLen(sp_alias) = 0)
+        sp_alias := "audixt_splicer_ui_" A_TickCount
+    return sp_alias
+}
+
+Sp__PlayPause:
+    global sp_playing
+    if (sp_playing) {
+        Sp__Stop()
+    } else {
+        Sp__Play()
+    }
+return
+
+Sp__Play() {
+    global sp_masterPath, sp_cursor, sp_selEnd, sp_selStart, sp_loop, sp_sr, sp_alias, sp_playing
+
+    Sp__Log("Play start cursor=" sp_cursor " sel=" sp_selStart "-" sp_selEnd " sr=" sp_sr " path=" sp_masterPath)
+Sp__EnsureAlias()
+    path := sp_masterPath
+    isAbs := (SubStr(path, 2, 1) = ":" || SubStr(path, 1, 2) = "\\")
+    exists := FileExist(path) ? 1 : 0
+    flen := 0
+    if (exists) {
+        f := FileOpen(path, "r")
+        if (IsObject(f)) {
+            f.Seek(0, 2)
+            flen := f.Pos
+            f.Close()
+        }
+    }
+    okW := WavReadInfo(path, fmt2, off2, size2, extra2)
+    if (okW) {
+        Sp__Log("Preflight WAV ok sr=" fmt2.sampleRate " ch=" fmt2.channels " bps=" fmt2.bitsPerSample " dataOff=" off2 " dataSize=" size2)
+    } else {
+        Sp__Log("Preflight WAV parse failed")
+    }
+    Sp__Log("Preflight path abs=" isAbs " exists=" exists " size=" flen)
+Sp__CloseConflictingAliases()
+Sleep, 5
+
+    aliases := ["higgsaudio_audio","higgsaudio_master_ui","higgsaudio_clip_ui","higgsaudio_ref_ui", sp_alias]
+    for i, al in aliases {
+        VarSetCapacity(buf_m, 1024, 0)
+        r_m := DllCall("winmm\mciSendStringW","WStr","status " al " mode","Str",buf_m,"UInt",1024,"Ptr",0)
+        if (r_m = 0 && StrLen(buf_m) > 0)
+            Sp__Log("Probe alias " al " mode=" buf_m)
+    }
+
+    e := ""
+    Sp__Log("Pre-close alias " sp_alias)
+    Sp__MCI("close " sp_alias, e)
+    Sp__Log("Post-close " sp_alias " done")
+
+if (sp_alias = "" || StrLen(sp_alias) = 0)
+    Sp__EnsureAlias()
+Sp__Log("Alias len=" StrLen(sp_alias))
+Sp__Log("Alias hex=" HexDump(sp_alias))
+
+qpath := Chr(34) . sp_masterPath . Chr(34)
+cmds := []
+cmds.Push("open " """" sp_masterPath """" " alias " sp_alias)
+cmds.Push("open " """" sp_masterPath """" " type waveaudio alias " sp_alias)
+cmds.Push("open " """" sp_masterPath """" " alias " sp_alias " shareable")
+cmds.Push("open " """" sp_masterPath """" " type waveaudio alias " sp_alias " shareable")
+okOpen := false
+for i, c in cmds {
+    Sp__Log("Opening with cmd: " c)
+    if (Sp__MCI(c, e)) {
+        okOpen := true
+        break
+    } else {
+        Sp__Log("Open fail: " e)
+    }
+}
+if (!okOpen) {
+    Sp__Log("All opens failed: " e)
+    return
+}
+delayMs := sp_openDelayMs + 0
+if (delayMs < 0)
+    delayMs := 0
+Sp__Log("Open ok, delaying ms=" delayMs)
+Sleep, %delayMs%
+VarSetCapacity(_mode0, 64, 0)
+r0 := DllCall("winmm\mciSendStringW","WStr","status " . sp_alias . " mode","Str",_mode0,"UInt",64,"Ptr",0)
+if (r0 = 0 && StrLen(_mode0) > 0)
+    Sp__Log("Post-open mode=" _mode0)
+else
+    Sp__Log("Post-open mode query failed")
+Sp__Log("MCI open returned ok for alias " sp_alias)
+
+
+    if (!Sp__MCI("set " sp_alias " time format milliseconds", e)) {
+        Sp__Log("MCI set failed: " e)
+        Sp__MCI("close " sp_alias, e)
+        return
+    }
+    Sp__Log("MCI set time format milliseconds ok")
+    VarSetCapacity(buf_len, 1024, 0)
+    r_len := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " length","Str",buf_len,"UInt",1024,"Ptr",0)
+    if (r_len = 0 && StrLen(buf_len) > 0) {
+        Sp__Log("MCI length=" buf_len)
+    } else {
+        VarSetCapacity(msg_len, 1024, 0)
+        DllCall("winmm\mciGetErrorStringW","UInt",r_len,"Str",msg_len,"UInt",512)
+        Sp__Log("MCI length query failed: " msg_len)
+    }
+
+    startMs := Floor((sp_cursor * 1000.0) / sp_sr)
+    endMs := ""
+    if (sp_selEnd > sp_selStart)
+        endMs := Floor((sp_selEnd * 1000.0) / sp_sr)
+    Sp__Log("Play params startMs=" startMs " endMs=" (endMs = "" ? "none" : endMs) " loop=" sp_loop)
+
+    if (endMs != "") {
+        cmdPlay := "play " sp_alias " from " startMs " to " endMs
+        if (sp_loop)
+            cmdPlay := cmdPlay " repeat"
+    } else {
+        cmdPlay := "play " sp_alias " from " startMs
+    }
+    Sp__Log("Play cmd: " cmdPlay)
+
+    if (!Sp__MCI(cmdPlay, e)) {
+        Sp__Log("MCI play range failed: " e)
+        VarSetCapacity(buf_mode_a, 1024, 0)
+        r_mode_a := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " mode","Str",buf_mode_a,"UInt",1024,"Ptr",0)
+        if (r_mode_a = 0 && StrLen(buf_mode_a) > 0) {
+            Sp__Log("After play fail, alias mode=" buf_mode_a)
+        } else {
+            VarSetCapacity(msg_mode_a, 1024, 0)
+            DllCall("winmm\mciGetErrorStringW","UInt",r_mode_a,"Str",msg_mode_a,"UInt",512)
+            Sp__Log("After play fail, mode query failed: " msg_mode_a)
+        }
+        VarSetCapacity(buf_pos_a, 1024, 0)
+        r_pos_a := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " position","Str",buf_pos_a,"UInt",1024,"Ptr",0)
+        if (r_pos_a = 0 && StrLen(buf_pos_a) > 0) {
+            Sp__Log("After play fail, position=" buf_pos_a)
+        } else {
+            VarSetCapacity(msg_pos_a, 1024, 0)
+            DllCall("winmm\mciGetErrorStringW","UInt",r_pos_a,"Str",msg_pos_a,"UInt",512)
+            Sp__Log("After play fail, position query failed: " msg_pos_a)
+        }
+
+        if (!Sp__MCI("seek " sp_alias " to " startMs, e)) {
+            Sp__Log("MCI seek failed: " e)
+        }
+        if (!Sp__MCI("play " sp_alias, e)) {
+            Sp__Log("MCI play simple failed: " e)
+            VarSetCapacity(buf_mode_b, 1024, 0)
+            r_mode_b := DllCall("winmm\mciSendStringW","WStr","status " sp_alias " mode","Str",buf_mode_b,"UInt",1024,"Ptr",0)
+            if (r_mode_b = 0 && StrLen(buf_mode_b) > 0) {
+                Sp__Log("After simple play fail, alias mode=" buf_mode_b)
+            } else {
+                VarSetCapacity(msg_mode_b, 1024, 0)
+                DllCall("winmm\mciGetErrorStringW","UInt",r_mode_b,"Str",msg_mode_b,"UInt",512)
+                Sp__Log("After simple play fail, mode query failed: " msg_mode_b)
+            }
+            Sp__MCI("close " sp_alias, e)
+            return
+        }
+    }
+    sp_playing := 1
+    Sp__Log("Play started ok, sp_playing=1")
+}
+
+
+Sp__Stop() {
+    global sp_alias, sp_playing
+    Sp__EnsureAlias()
+    e := ""
+    Sp__MCI("stop " sp_alias, e)
+    Sp__MCI("close " sp_alias, e)
+    sp_playing := 0
+}
+
+
+Sp__ToggleLoop() {
+    global sp_loop
+    sp_loop := !sp_loop
+    GuiControl, 5:, sp_loop, %sp_loop%
+}
+
+Sp__InsertFile:
+    FileSelectFile, fpath, 3, %sp_lastInsertDir%, Select WAV file to insert, WAV Files (*.wav)
+    if (fpath = "")
+        return
+    SplitPath, fpath, , dir
+    global sp_lastInsertDir := dir
+    if (!Sp__CheckFormat(fpath))
+        return
+    Sp__InsertAudio(fpath)
+return
+
+Sp__InsertSilence:
+    InputBox, ms, Insert Silence, Enter silence duration in ms:
+    if (ErrorLevel)
+        return
+    ms := ms + 0
+    if (ms <= 0)
+        return
+    Sp__InsertSilenceMs(ms)
+return
+
+Sp__Cut:
+    Gosub, Sp__Copy
+    Sp__DeleteSel()
+return
+
+Sp__Copy:
+    global sp_tmpDir, sp_tmpClip
+    sp_tmpClip := A_Temp "\splicer_clip.wav"
+    Sp__ExportSelTo(sp_tmpClip)
+return
+
+Sp__Paste:
+    global sp_tmpClip
+    if (sp_tmpClip = "" || !FileExist(sp_tmpClip))
+        return
+    Sp__InsertAudio(sp_tmpClip)
+return
+
+Sp__ReplaceFile:
+    FileSelectFile, fpath, 3, %sp_lastInsertDir%, Select WAV file to replace selection, WAV Files (*.wav)
+    if (fpath = "")
+        return
+    SplitPath, fpath, , dir
+    global sp_lastInsertDir := dir
+    if (!Sp__CheckFormat(fpath))
+        return
+    Sp__DeleteSel()
+    Sp__InsertAudio(fpath)
+return
+
+Sp__ExportSel:
+    FileSelectFile, fpath, S16, %sp_lastExportDir%, Export Selection As, WAV Files (*.wav)
+    if (fpath = "")
+        return
+    SplitPath, fpath, , dir
+    global sp_lastExportDir := dir
+    Sp__ExportSelTo(fpath)
+return
+
+Sp__Split:
+    global sp_cursor
+    sp_selStart := sp_cursor
+    sp_selEnd := sp_cursor
+    Sp__UpdateFields()
+    Sp__Redraw()
+return
+
+Sp__Commit:
+    Splicer_Commit()
+    Splicer_Close(0)
+return
+
+Sp__Revert:
+    Splicer_Close(1)
+return
+
+Sp__CheckFormat(path) {
+    ok := WavReadInfo(path, fmt, off, size, extra)
+    if (!ok)
+        return 0
+    if (fmt.audioFormat != 1)
+        return 0
+    if (fmt.channels != 1)
+        return 0
+    if (fmt.bitsPerSample != 16)
+        return 0
+    global sp_sr
+    if (fmt.sampleRate != sp_sr)
+        return 0
+    return 1
+}
+
+Sp__InsertAudio(path) {
+    global sp_selStart, sp_selEnd, sp_crossfadeOn, sp_crossfadeMs
+    Sp__RebuildWithInsert(path, 0)
+}
+
+Sp__InsertSilenceMs(ms) {
+    global sp_sr
+    samples := Floor((ms * sp_sr) / 1000.0)
+    Sp__RebuildWithInsert("", samples)
+}
+
+Sp__DeleteSel() {
+    Sp__RebuildWithInsert("", 0, 1)
+}
+
+Sp__ExportSelTo(path) {
+    global sp_masterPath, sp_selStart, sp_selEnd, sp_dataOff, sp_bps
+    if (sp_selEnd <= sp_selStart)
+        return
+    bytesPerSample := sp_bps // 8
+    startByte := sp_selStart * bytesPerSample
+    endByte := sp_selEnd * bytesPerSample
+    lenBytes := endByte - startByte
+    fIn := FileOpen(sp_masterPath, "r")
+    if (!IsObject(fIn))
+        return
+    fIn.Pos := Sp__DataStart() + startByte
+    fOut := FileOpen(path, "w")
+    if (!IsObject(fOut)) {
+        fIn.Close()
+        return
+    }
+ WritePcmHeader(fOut, sp_sr, 1, sp_bps, lenBytes)
+    bufSize := 8192
+    VarSetCapacity(buf, bufSize, 0)
+    remain := lenBytes
+    while (remain > 0) {
+        toRead := (remain > bufSize) ? bufSize : remain
+        r := fIn.RawRead(buf, toRead)
+        if (r <= 0)
+            break
+        fOut.RawWrite(buf, r)
+        remain -= r
+    }
+    EvenPadWrite(fOut, lenBytes)
+    fIn.Close()
+    fOut.Close()
+}
+
+Sp__RebuildWithInsert(path, silenceSamples := 0, deleteOnly := 0) {
+    global sp_masterPath, sp_selStart, sp_selEnd, sp_dataOff, sp_dataSize, sp_sr, sp_bps
+    bytesPerSample := sp_bps // 8
+    tmpOut := A_Temp "\splicer_tmp.wav"
+    fIn := FileOpen(sp_masterPath, "r")
+    if (!IsObject(fIn))
+        return
+    fOut := FileOpen(tmpOut, "w")
+    if (!IsObject(fOut)) {
+        fIn.Close()
+        return
+    }
+    preBytes := sp_selStart * bytesPerSample
+    postBytes := sp_dataSize - (sp_selEnd * bytesPerSample)
+    insertBytes := 0
+    if (path != "") {
+        ok := WavReadInfo(path, fmt, off, size, extra)
+        if (!ok) {
+            fIn.Close(), fOut.Close()
+            return
+        }
+        insertBytes := size
+    } else if (silenceSamples > 0) {
+        insertBytes := silenceSamples * bytesPerSample
+    }
+    totalBytes := preBytes + insertBytes + postBytes
+    WritePcmHeader(fOut, sp_sr, 1, sp_bps, totalBytes)
+    bufSize := 8192
+    VarSetCapacity(buf, bufSize, 0)
+    fIn.Pos := Sp__DataStart()
+    remain := preBytes
+    while (remain > 0) {
+        toRead := (remain > bufSize) ? bufSize : remain
+        r := fIn.RawRead(buf, toRead)
+        if (r <= 0)
+            break
+        fOut.RawWrite(buf, r)
+        remain -= r
+    }
+    if (path != "") {
+        fClip := FileOpen(path, "r")
+        fClip.Pos := off + 8
+        remain := insertBytes
+        while (remain > 0) {
+            toRead := (remain > bufSize) ? bufSize : remain
+            r := fClip.RawRead(buf, toRead)
+            if (r <= 0)
+                break
+            fOut.RawWrite(buf, r)
+            remain -= r
+        }
+        fClip.Close()
+    } else if (silenceSamples > 0) {
+        VarSetCapacity(zbuf, bufSize, 0)
+        remain := insertBytes
+        while (remain > 0) {
+            toWrite := (remain > bufSize) ? bufSize : remain
+            fOut.RawWrite(zbuf, toWrite)
+            remain -= toWrite
+        }
+    }
+    fIn.Pos := Sp__DataStart() + (sp_selEnd * bytesPerSample)
+    remain := postBytes
+    while (remain > 0) {
+        toRead := (remain > bufSize) ? bufSize : remain
+        r := fIn.RawRead(buf, toRead)
+        if (r <= 0)
+            break
+        fOut.RawWrite(buf, r)
+        remain -= r
+    }
+    EvenPadWrite(fOut, totalBytes)
+    fIn.Close()
+    fOut.Close()
+    FileCopy, %tmpOut%, %sp_masterPath%, 1
+    Sp__LoadMaster(sp_masterPath)
+    Sp__BuildPeakCacheStart()
+    Sp__UpdateFields()
+    Sp__Redraw()
+}
+Sp__MCI(cmd, ByRef outErr) {
+    VarSetCapacity(out, 2048, 0)
+    r := DllCall("winmm\mciSendStringW", "WStr", cmd, "Str", out, "UInt", 1024, "Ptr", 0)
+    if (r) {
+        VarSetCapacity(msg, 1024, 0)
+        DllCall("winmm\mciGetErrorStringW", "UInt", r, "Str", msg, "UInt", 512)
+        outErr := msg
+        return false
+    }
+    outErr := ""
+    return true
+}
+
+
+Sp__CommitBuild() {
+    global sp_masterPath
+    masterBak := sp_masterPath ".undo_bak_" A_TickCount
+    FileCopy, %sp_masterPath%, %masterBak%, 1
+    if (ErrorLevel)
+        return 0
+    UndoStack_Push(sp_masterPath, masterBak, "", "")
+    MasterPlayer_Load(sp_masterPath)
+    return 1
+}
+Sp__OnClose() {
+    Splicer_Close(1)
+}
+
+Sp__OnDestroy() {
+    Splicer_Close(1)
+}
+
+Sp__OnEscape() {
+    Splicer_Close(1)
+}
+
+Sp__OnEnter() {
+    Splicer_Commit()
+    Splicer_Close(0)
+}
+
+Sp__GuiClose:
+    Splicer_Close(1)
+return
+
+Sp__GuiEscape:
+    Splicer_Close(1)
+return
+
+Sp__GuiSize:
+    Sp__OnResize(0, 0, 0, sp_hwnd)
+return
+
+Sp__GuiDestroy:
+    Splicer_Close(1)
+return
+
+Sp__OnGuiContextMenu:
+return
+
+Sp__OnGuiDropFiles:
+return
+
+Sp__OnGuiNotify:
+return
+
+Sp__OnGuiCommand:
+return
+
+Sp__OnGuiScroll:
+return
+
+Sp__OnGuiHScroll:
+return
+
+Sp__OnGuiVScroll:
+return
+
+Sp__OnGuiMouseWheel:
+return
+
+Sp__OnGuiMouseMove:
+return
+
+Sp__OnGuiLButtonDown:
+return
+
+Sp__OnGuiLButtonUp:
+return
+
+Sp__OnGuiRButtonDown:
+return
+
+Sp__OnGuiRButtonUp:
+return
+
+Sp__OnGuiMButtonDown:
+return
+
+Sp__OnGuiMButtonUp:
+return
+
+Sp__OnGuiXButtonDown:
+return
+
+Sp__OnGuiXButtonUp:
+return
+
+Sp__OnGuiKeyDown:
+return
+
+Sp__OnGuiKeyUp:
+return
+
+Sp__OnGuiChar:
+return
+
+Sp__OnGuiHotkey:
+return
+
+Sp__OnGuiTimer:
+return
+
+Sp__OnGuiDrop:
+return
+
+Sp__OnGuiFocus:
+return
+
+Sp__OnGuiKillFocus:
+return
+
+Sp__OnGuiChange:
+return
+
+Sp__OnGuiClick:
+return
+
+Sp__OnGuiDblClick:
+return
+
+Sp__OnGuiColClick:
+return
+
+Sp__OnGuiColDblClick:
+return
+
+Sp__OnGuiItemClick:
+return
+
+Sp__OnGuiItemDblClick:
+return
+
+Sp__OnGuiItemFocus:
+return
+
+Sp__OnGuiItemKillFocus:
+return
+
+Sp__OnGuiItemChange:
+return
+
+Sp__OnGuiItemActivate:
+return
+
+Sp__OnGuiItemSelect:
+return
+
+Sp__OnGuiItemCheck:
+return
+
+Sp__OnGuiItemUncheck:
+return
+
+Sp__OnGuiItemExpand:
+return
+
+Sp__OnGuiItemCollapse:
+return
+
+Sp__OnGuiItemEdit:
+return
+
+Sp__OnGuiItemDelete:
+return
+
+Sp__OnGuiItemInsert:
+return
+
+Sp__OnGuiItemBeginDrag:
+return
+
+Sp__OnGuiItemEndDrag:
+return
+
+Sp__OnGuiItemDrop:
+return
+
+Sp__OnGuiItemGetDispInfo:
+return
+
+Sp__OnGuiItemSetDispInfo:
+return
+
+Sp__OnGuiItemGetInfoTip:
+return
+
+Sp__OnGuiItemSetInfoTip:
+return
+
+Sp__OnGuiItemGetToolTip:
+return
+
+Sp__OnGuiItemSetToolTip:
+return
+
+Sp__OnGuiItemGetState:
+return
+
+Sp__OnGuiItemSetState:
+return
+
+Sp__OnGuiItemGetImage:
+return
+
+Sp__OnGuiItemSetImage:
+return
+
+Sp__OnGuiItemGetText:
+return
+
+Sp__OnGuiItemSetText:
+return
+
+Sp__OnGuiItemGetParam:
+return
+
+Sp__OnGuiItemSetParam:
+return
+
+Sp__OnGuiItemGetRect:
+return
+
+Sp__OnGuiItemSetRect:
+return
+
+Sp__OnGuiItemGetData:
+return
+
+Sp__OnGuiItemSetData:
+return
+
+Sp__OnGuiItemGetCount:
+return
+
+Sp__OnGuiItemSetCount:
+return
+
+Sp__OnGuiItemGetSelCount:
+return
+
+Sp__OnGuiItemSetSelCount:
+return
+
+Sp__OnGuiItemGetSel:
+return
+
+Sp__OnGuiItemSetSel:
+return
+
+Sp__OnGuiItemGetFocus:
+return
+
+Sp__CloseConflictingAliases() {
+Sleep, 50
+    aliases := ["higgsaudio_audio","higgsaudio_master_ui","higgsaudio_clip_ui","higgsaudio_ref_ui"]
+    for i, al in aliases {
+        e := ""
+        Sp__MCI("stop " al, e)
+        Sp__MCI("close " al, e)
+    }
+}
+
+
+Sp__OnGuiItemSetFocus:
+return
+
+Sp__OnGuiItemGetCaret:
+return
+
+Sp__OnGuiItemSetCaret:
+return
+
+Sp__OnGuiItemGetDropTarget:
+return
+
+Sp__OnGuiItemSetDropTarget:
+return
+
+Sp__OnGuiItemGetOverlay:
+return
+
+Sp__OnGuiItemSetOverlay:
+return
+
+Sp__OnGuiItemGetIndent:
+return
+
+Sp__OnGuiItemSetIndent:
+return
+
+Sp__OnGuiItemGetGroup:
+return
+
+Sp__OnGuiItemSetGroup:
+return
+
+Sp__OnGuiItemGetStateImage:
+return
+
+Sp__OnGuiItemSetStateImage:
+return
+
+Sp__OnGuiItemGetTileInfo:
+return
+
+Sp__OnGuiItemSetTileInfo:
+return
+
+Sp__OnGuiItemGetBkColor:
+return
+
+Sp__OnGuiItemSetBkColor:
+return
+
+Sp__OnGuiItemGetTextBkColor:
+return
+
+Sp__OnGuiItemSetTextBkColor:
+return
+
+Sp__OnGuiItemGetTextColor:
+return
+
+Sp__OnGuiItemSetTextColor:
+return
+
+Sp__OnGuiItemGetFont:
+return
+
+Sp__OnGuiItemSetFont:
+return
+
+Sp__OnGuiItemGetImageList:
+return
+
+Sp__OnGuiItemSetImageList:
+return
+
+Sp__OnGuiItemGetToolTipText:
+return
+
+Sp__OnGuiItemSetToolTipText:
+return
+
+Sp__OnGuiItemGetToolTipTitle:
+return
+
+Sp__OnGuiItemSetToolTipTitle:
+return
+
+Sp__OnGuiItemGetToolTipIcon:
+return
+
+Sp__OnGuiItemSetToolTipIcon:
+return
+
+Sp__OnGuiItemGetToolTipBkColor:
+return
+
+Sp__OnGuiItemSetToolTipBkColor:
+return
+
+Sp__OnGuiItemGetToolTipTextColor:
+return
+
+Sp__OnGuiItemSetToolTipTextColor:
+return
